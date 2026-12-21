@@ -53,5 +53,7 @@ export async function saveState(access,version,data){
 export async function maps(action,body){
   const access=await token();
   if(!access)throw Error('Entre novamente para consultar endereços.');
-  return request('/functions/v1/smart-drive-map',{method:'POST',token:access,body:{...body,action}});
+  const result=await request('/rest/v1/rpc/smart_drive_map',{method:'POST',token:access,body:{payload:{...body,action}}});
+  if(result?.error)throw Error(result.error);
+  return result;
 }
