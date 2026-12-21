@@ -1,0 +1,107 @@
+export const cutoff = '2026-12-21';
+export const empty = () => ({last:null,other:0,active:null,history:[],fuel:[],agenda:{},maintenance:[]});
+const zone = 'America/Sao_Paulo';
+export const day = (date = new Date()) => new Intl.DateTimeFormat('sv-SE',{timeZone:zone,dateStyle:'short'}).format(date);
+export function greeting(date = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('pt-BR',{timeZone:zone,hour:'numeric',hourCycle:'h23'}).format(date));
+  return (hour >= 5 && hour < 12 ? 'Bom dia' : hour >= 12 && hour < 18 ? 'Boa tarde' : 'Boa noite') + ', Ariadne!';
+}
+export const brl = cents => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+export const show = date => date?.split('-').reverse().join('/') ?? 'a confirmar';
+export const kmText = km => km == null ? 'a confirmar' : km.toLocaleString('pt-BR')+' km';
+export function goals(date) {
+  if (date >= '2027-01-01') return {base:25000,ideal:30000};
+  return {base:date === '2026-12-20' ? 24000 : 35000,ideal:null};
+}
+export function cents(text) {
+  if(!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(text)) throw Error('Informe um valor em reais.');
+  const [whole, decimal=''] = text.replace(',','.').split('.');
+  return Number(whole)*100+Number(decimal.padEnd(2,'0'));
+}
+export function odometer(text, previous, short = false) {
+  if(!/^\d{1,7}$/.test(text)) throw Error('Informe o hodômetro em números.');
+  if(text.length >= 4) return Number(text);
+  if(!short || text.length !== 3 || previous == null) throw Error('Informe o hodômetro completo.');
+  const candidate = Math.floor(previous/1000)*1000+Number(text);
+  const next = candidate < previous ? candidate+1000 : candidate;
+  if(next-previous>350) throw Error('Confira a distância e informe o hodômetro completo.');
+  return next;
+}
+function checkDay(date, today, minimum = cutoff) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today || date < minimum) throw Error('Confira a data.');
+}
+export function launch(s, fields, today = day()) {
+  const {date,km,initial='',resume=false} = fields;
+  checkDay(date,today,s.startDate??cutoff);
+  if(s.active || s.history.some(t=>t.date===date)) throw Error('Já existe uma jornada aberta ou registrada nesta data.');
+  const anchor=odometer(km,s.last);
+  const start=resume?(initial?odometer(initial,s.last):null):anchor;
+  if(anchor<(s.last??0)||start!==null&&(start<(s.last??0)||start>anchor)) throw Error('Confira o hodômetro inicial e o último registro.');
+  return {...s,last:anchor,other:s.other+(s.last!==null&&start!==null?start-s.last:0),active:{date,start,anchor,end:null,digital:0,cash:0,revision:1}};
+}
+export function earnings(s, f, close=false) {
+  if(!s.active) throw Error('Abra uma jornada.');
+  const trip={...s.active,digital:cents(f.digital),cash:cents(f.cash)};
+  if(f.hours) {
+    const hours=Number(f.hours.replace(',','.'));
+    if(!(hours>0&&hours<=24)) throw Error('Confira as horas trabalhadas.');
+    trip.hours=hours;
+  }
+  for(const key of ['credited','receivable','otherCosts']){
+    if(f[key]!==undefined) trip[key]=f[key]?cents(f[key]):null;
+  }
+  if(!close) return {...s,active:trip};
+  const end=odometer(f.km,s.last,true);
+  if(end<Math.max(s.last??0,trip.anchor)) throw Error('Confira o hodômetro final.');
+  return {...s,last:end,active:null,history:[{...trip,end},...s.history],agenda:{...s.agenda,[trip.date]:'Trabalhou'}};
+}
+export function refuel(s,f,id,today=day()) {
+  checkDay(f.date,today,s.startDate??cutoff);
+  const amount=cents(f.amount), km=odometer(f.km,s.last,true), journeyDate=f.journeyDate||null;
+  if(!amount) throw Error('Informe um valor positivo.');
+  if(journeyDate&&journeyDate!==s.active?.date&&!s.history.some(t=>t.date===journeyDate)) throw Error('Jornada inexistente.');
+  if(s.fuel.some(x=>x.id===id||(x.date===f.date&&x.km===km&&x.amount===amount))) throw Error('Abastecimento já registrado.');
+  const last=Math.max(km,s.last??km);
+  return {...s,last,other:s.other+(!s.active&&s.last!==null?last-s.last:0),history:s.history.map(t=>t.date===journeyDate?{...t,revision:t.revision+1}:t),fuel:[{id,date:f.date,km,amount,journeyDate,payer:f.payer,method:f.method},...s.fuel]};
+}
+export const statuses=['Folga','Mecânico','Férias','Não trabalhou','Planejado','Trabalhou'];
+export function schedule(s,date,status,today=day()){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<(s.startDate??cutoff)||!statuses.includes(status)||date>today&&status==='Trabalhou') throw Error('Confira a situação e a data.');
+  if((s.active?.date===date||s.history.some(x=>x.date===date))&&status!=='Trabalhou') throw Error('Há uma jornada registrada nesse dia.');
+  return {...s,agenda:{...s.agenda,[date]:status}};
+}
+export function changeTrip(s,date,update) {
+  if(s.active?.date===date) return {...s,active:update(s.active)};
+  if(!s.history.some(t=>t.date===date)) throw Error('Jornada inexistente.');
+  return {...s,history:s.history.map(t=>t.date===date?update(t):t)};
+}
+export function allocate(s,date,parts){
+  return changeTrip(s,date,t=>{
+    if(t.start==null||t.end==null||Object.values(parts).some(x=>!Number.isInteger(x)||x<0)||Object.values(parts).reduce((a,b)=>a+b,0)!==t.end-t.start) throw Error('O rateio precisa somar a distância medida.');
+    return {...t,allocation:parts,revision:t.revision+1};
+  });
+}
+export function report(t, fuel) {
+  const rows=fuel.filter(f=>f.journeyDate===undefined?f.date===t.date:f.journeyDate===t.date);
+  const paid=rows.filter(f=>f.method!=='Crédito').reduce((sum,f)=>sum+f.amount,0);
+  const total=t.digital+t.cash, goal=goals(t.date).base, parts=t.allocation;
+  return [
+    'M&A SMART DRIVE 360 → PROJETO LIBERDADE 360',
+    'UBER-'+t.date+' · Revisão '+t.revision,
+    'Jornada '+show(t.date),
+    'Uber + 99 sem espécie: '+brl(t.digital),'Dinheiro recebido: '+brl(t.cash),'Ganhos registrados: '+brl(total),
+    'Repasse bancário informado: '+(t.credited==null?'a conciliar':brl(t.credited)),
+    'A receber: '+(t.receivable==null?'a confirmar':brl(t.receivable)),
+    'Hodômetro inicial: '+kmText(t.start),'Hodômetro final: '+kmText(t.end),
+    'Distância medida: '+kmText(t.start==null||t.end==null?null:t.end-t.start),
+    parts?'Rateio informado: Uber/99 '+kmText(parts.uber)+' | Cacau '+kmText(parts.cacau)+' | PM '+kmText(parts.pm)+' | Outros '+kmText(parts.outros):'Rateio: a confirmar',
+    ...Object.entries(t.estimates??{}).map(([key,leg])=>(key==='first'?'Antes da primeira corrida':'Após a última corrida')+': '+kmText(leg.km)+' estimados · '+leg.from+' → '+leg.to),
+    'Combustível pago e vinculado: '+brl(paid),
+    ...rows.map(f=>f.id+' · '+show(f.date)+' · '+brl(f.amount)+' · '+f.method+' · '+f.payer),
+    'Saldo dos ganhos após o desembolso vinculado: '+brl(total-paid)+' (consumo a confirmar)',
+    'Outros custos informados: '+(t.otherCosts==null?'a confirmar':brl(t.otherCosts)),
+    ...(t.otherCosts==null?[]:['Resultado após desembolso e custos informados: '+brl(total-paid-t.otherCosts)]),
+    'Meta: '+brl(goal)+' · '+Math.round(total/goal*100)+'% · '+(total>=goal?'Meta atingida':'Faltam '+brl(goal-total)),
+    ...(t.hours?['Horas: '+t.hours+' · Ganhos/h: '+brl(total/t.hours)]:[]),
+  ].join('\n');
+}
