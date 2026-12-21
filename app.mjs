@@ -1,0 +1,213 @@
+import * as api from './api.mjs';
+import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs';
+import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
+
+const root = document.querySelector('#app');
+const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const option=(value,label=value)=>'<option value="'+esc(value)+'">'+esc(label)+'</option>';
+const button=(label,action,style='')=>'<button type="button" data-action="'+action+'" class="'+style+'">'+label+'</button>';
+const field=(label,name,type='text',value='',extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>';
+const dateField=()=>field('Data','date','date',day(),'required');
+const kmField=(label='Hodômetro completo')=>field(label,'km','text','','inputmode="numeric" pattern="[0-9]{1,7}" required');
+const photo=()=>'<details><summary>Ler foto (opcional)</summary><label>Foto do painel, comprovante ou ganhos<input name="photo" type="file" accept="image/*"></label><p data-ocr aria-live="polite"></p></details>';
+const wrap=(title,content)=>'<section class="panel" id="screen"><h2>'+title+'</h2>'+content+button('Voltar','home')+'</section>';
+const moneyField=(title,name,value=0)=>field(title,name,'text',(value/100).toFixed(2).replace('.',','),'inputmode="decimal" required');
+const optionalMoney=(label,name,value)=>field(label,name,'text',value==null?'':(value/100).toFixed(2).replace('.',','),'inputmode="decimal"');
+const submit=(label='Salvar')=>'<button class="primary" type="submit">'+label+'</button>';
+let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='';
+api.acceptInvitation();
+let setup=api.passwordSetupPending();
+const todayTrip=()=>s.active??s.history.find(t=>t.date===day());
+const selected=()=>s.active?.date===target?s.active:s.history.find(t=>t.date===target);
+const allTrips=()=>[...(s.active?[s.active]:[]),...s.history];
+function setNotice(message){notice=message;const node=document.querySelector('#notice');if(node)node.textContent=message;}
+function go(next){mode=next;estimate=null;notice='';render();document.querySelector('#screen')?.scrollIntoView({block:'start'});}
+function render(){
+  const t=todayTrip(), total=(t?.cash??0)+(t?.digital??0), {base,ideal}=goals(t?.date??day()), percent=Math.round(total/base*100);
+  const header='<header><strong><b>M&amp;A</b> Smart Drive 360</strong>'+(access&&s.active?'<span>● Jornada ativa</span>':'')+'</header>';
+  if(setup){
+    root.innerHTML=header+'<section class="panel"><h1>Crie sua senha</h1><p id="notice" role="status">'+esc(notice)+'</p><form data-form="password">'+
+      field('Nova senha','password','password','','required minlength="8" autocomplete="new-password"')+submit('Salvar senha')+'</form></section>';
+    return;
+  }
+  if(!access){
+    root.innerHTML=header+'<section class="panel"><h1>Entrar no Smart Drive</h1><p id="notice" role="status">'+esc(notice)+'</p>'+
+    (api.configured()?'<form data-form="login">'+field('E-mail','email','email','','required autocomplete="username"')+field('Senha','password','password','','required autocomplete="current-password"')+submit('Entrar')+'</form>':'<p>A configuração do acesso está pendente.</p>')+'</section>';
+    return;
+  }
+  root.innerHTML=header+'<section class="greeting"><h1 id="greeting">'+greeting()+'</h1><p>Boa jornada. Deus abençoe!</p></section>'+
+  '<section class="card"><p>Ganhos registrados</p><div class="gains"><strong>'+brl(total)+'</strong><aside><b>'+percent+'%</b> da meta base</aside></div>'+
+  '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
+  (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
+  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close'):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume'))+'</div>'+
+  '<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
+  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
+  '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
+  '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
+}
+function screen(){
+  switch(mode){
+    case 'start':case 'resume':
+      return wrap(mode==='start'?'Iniciar jornada':'Jornada em andamento','<form data-form="'+mode+'">'+dateField()+kmField()+(mode==='resume'?field('Hodômetro inicial, se conhecido','initial','text','','inputmode="numeric"'):'')+photo()+submit()+'</form>');
+    case 'earn':case 'close':
+      return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
+    case 'fuel':
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM completo ou últimos três dígitos')+moneyField('Valor','amount')+
+      '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
+      '<label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
+      '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
+    case 'agenda': {
+      const dates=Object.entries(s.agenda).sort(([a],[b])=>a.localeCompare(b));
+      const planned=dates.filter(([d,status])=>d>=day()&&status==='Planejado');
+      const base=planned.reduce((a,[d])=>a+goals(d).base,0), ideal=planned.reduce((a,[d])=>a+(goals(d).ideal??goals(d).base),0);
+      return wrap('Agenda','<form data-form="agenda">'+dateField()+'<label>Situação<select name="status">'+statuses.map(x=>option(x)).join('')+'</select></label>'+submit()+'</form>'+
+      '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
+    }
+    case 'history':
+      return wrap('Histórico e relatórios',s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
+      s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
+      '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
+    case 'report':
+      return selected()?wrap('Relatório diário','<pre id="report-text">'+esc(report(selected(),s.fuel))+'</pre>'+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
+    case 'allocate':
+      return wrap('Rateio em quilômetros','<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',selected()?.allocation?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
+    case 'map':return mapScreen();
+    case 'maintenance':return maintenanceScreen();
+    default:return '';
+  }
+}
+function maintenanceScreen(){
+  const rows=services(s.maintenance), latest=new Map();
+  for(const row of rows) if(!latest.has(row.item)) latest.set(row.item,row);
+  const catalog=Object.entries(groups).map(([group,items],i)=>'<details '+(i===0?'open':'')+'><summary>'+group+'</summary>'+items.map(item=>{
+    const last=latest.get(item), [km,months]=intervals[item]??[0,0];
+    const next=[last?.km!=null&&km?kmText(last.km+km):'',last&&months?show(nextDate(last.date,months)):''].filter(Boolean);
+    const base=[km?kmText(km):'',months?months+' meses':''].filter(Boolean).join(' ou ');
+    const rule=serviceNotes[item]??(item.startsWith('Pneu')?'Inspecionar e substituir conforme desgaste e condição.':'Inspecionar conforme condição.');
+    return '<label class="check"><input type="checkbox" name="items" value="'+esc(item)+'"><span><b>'+esc(item)+'</b><small>'+esc(base||rule)+'</small>'+
+      (last?'<small>Último: '+show(last.date)+' · '+kmText(last.km)+'</small>':'')+(next.length?'<small>Próximo: '+next.join(' ou ')+'</small>':'')+'</span></label>';
+  }).join('')+'</details>').join('');
+  return wrap('Manutenção do Grand Siena','<form data-form="maintenance">'+dateField()+kmField()+catalog+submit('Salvar manutenção')+'</form>'+
+  '<p>Nos itens indicados, a referência é o uso severo do manual Fiat.</p><a href="https://servicos.fiat.com.br/content/dam/fiat/products/handbooks/197/2020/handbook-2020-grand-siena.pdf" target="_blank" rel="noreferrer">Manual Fiat</a>'+
+  '<details><summary>Histórico de manutenção</summary>'+rows.map(r=>'<p>'+show(r.date)+' · '+esc(r.item)+' · '+kmText(r.km)+'</p>').join('')+'</details>');
+}
+function mapScreen(){
+  const point=segment==='first'?'Onde deixou Meirelis':'Onde buscou Meirelis';
+  const street=segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
+  return wrap('Estimar KM por endereço','<div class="actions">'+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
+    '<p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
+    '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+option('cacau','Cacau Park')+option('pm','PM · CPI-7')+'</select></label>'+
+    field(street,'street','search','','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
+    '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
+    '<div id="route-result" aria-live="polite"></div>');
+}
+let lookupTimer, lookupNumber=0, candidates=[], picked=null;
+async function lookup(broad=false){
+  const input=document.querySelector('[name=street]');
+  if(!input||input.value.trim().length<4)return;
+  const request=++lookupNumber;
+  const result=document.querySelector('#address-results');
+  result.textContent='Buscando em Sorocaba…';
+  try{
+    const data=await api.maps('suggest',{query:input.value.trim(),broad});
+    if(request!==lookupNumber||!result.isConnected)return;
+    candidates=data.results;
+    result.innerHTML=candidates.length?candidates.map((row,i)=>button(esc(row.label)+' · '+esc(row.source),'pick:'+i)).join(''):'Nenhum resultado. Tente bairro, CEP ou ponto próximo.';
+  }catch(error){if(request===lookupNumber&&result.isConnected)result.textContent=error.message;}
+}
+async function persist(next,after='home'){
+  const fresh=await api.token();
+  if(!fresh)throw Error('Entre novamente para salvar.');
+  version=await api.saveState(fresh,version,next);
+  s=next;mode=after;notice='Registro salvo.';render();
+}
+async function refresh(){
+  const fresh=await api.token();
+  if(!fresh){access=null;render();return;}
+  const loaded=await api.loadState(fresh);
+  version=loaded.version;s={...empty(),...loaded.data};access=fresh;render();
+}
+root.addEventListener('input',e=>{
+  if(e.target.name==='street'){
+    picked=null;estimate=null;lookupNumber++;clearTimeout(lookupTimer);
+    document.querySelector('#route-result').replaceChildren();
+    document.querySelector('#address-results').replaceChildren();
+    lookupTimer=setTimeout(()=>void lookup(),650);
+  } else if(e.target.name==='stop'){
+    estimate=null;document.querySelector('#route-result')?.replaceChildren();
+  }
+});
+root.addEventListener('change',async e=>{
+  if(e.target.name!=='photo'||!e.target.files[0])return;
+  const form=e.target.form, status=form.querySelector('[data-ocr]');
+  if(!('TextDetector' in window)){status.textContent='Leitura automática indisponível neste navegador. Preencha os campos pela foto.';return;}
+  status.textContent='Lendo a foto…';
+  let bitmap;
+  try{
+    bitmap=await createImageBitmap(e.target.files[0]);
+    const text=(await new window.TextDetector().detect(bitmap)).map(x=>x.rawValue).join(' ');
+    const amount=text.match(/R\$\s*(\d{1,6}[,.]\d{2})/i)?.[1], km=text.match(/\b(\d{4,7})\s*km\b/i)?.[1];
+    if(km&&form.elements.km)form.elements.km.value=km;
+    if(amount&&form.dataset.form==='fuel'&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=amount;
+    else if(amount&&form.elements.digital&&/ganho|uber|99/i.test(text))form.elements.digital.value=amount;
+    status.textContent=km||amount?'Confira os valores sugeridos antes de salvar.':'Não foi possível identificar os campos. Preencha manualmente.';
+  }catch{status.textContent='Não foi possível ler a imagem. Preencha manualmente.';}finally{bitmap?.close();}
+});
+root.addEventListener('click',async e=>{
+  const el=e.target.closest('[data-action]');if(!el||busy)return;
+  const [action,arg]=el.dataset.action.split(':');
+  try{
+    if(action==='logout'){await api.logout();access=null;s=empty();go('home');return;}
+    if(action==='reload'){await refresh();setNotice('Dados atualizados.');return;}
+    if(action==='report'||action==='allocate'){target=arg;go(action);return;}
+    if(action==='map'){target=arg??todayTrip()?.date??null;segment='first';picked=null;go('map');return;}
+    if(action==='first'||action==='last'){segment=action;picked=null;go('map');return;}
+    if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
+    if(action==='pick'){
+      picked=candidates[Number(arg)];
+      if(picked)root.querySelector('[name=street]').value=picked.label;
+      root.querySelector('#address-results').replaceChildren();
+      return;
+    }
+    if(action==='save-route'&&estimate&&selected()){
+      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:estimate},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
+    }
+    if(action==='copy'){
+      try{await navigator.clipboard.writeText(report(selected(),s.fuel));setNotice('Relatório copiado.');}
+      catch{setNotice('Selecione o texto do relatório para copiar.');}
+      return;
+    }
+    go(action);
+  }catch(error){setNotice(error.message);}finally{if(action==='save-route')busy=false;}
+});
+root.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(busy)return;
+  busy=true;
+  const form=e.target, data=new FormData(form), f=Object.fromEntries(data);
+  try {
+    switch(form.dataset.form){
+      case 'password':await api.setPassword(f.password);setup=false;await refresh();break;
+      case 'login':await api.login(f.email,f.password);await refresh();break;
+      case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
+      case 'earn':await persist(earnings(s,f));break;
+      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
+      case 'fuel':await persist(refuel(s,f,crypto.randomUUID()));break;
+      case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
+      case 'maintenance':await persist(saveServices(s,data.getAll('items'),f.date,odometer(f.km,s.last),day()),'maintenance');break;
+      case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
+      case 'route': {
+        const routeResult=form.parentElement.querySelector('#route-result');
+        routeResult.textContent='Calculando…';
+        estimate=await api.maps('route',{stop:f.stop,segment,query:f.street,choice:picked});
+        if(!routeResult.isConnected)break;
+        routeResult.innerHTML='<p><b>'+kmText(estimate.km)+' estimados</b></p><p>'+esc(estimate.from)+' → '+esc(estimate.to)+'</p>'+
+          (selected()?button('Confirmar pontos e salvar','save-route','primary'):'');
+        break;
+      }
+    }
+  }catch(error){setNotice(error.message);if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;}
+});
+setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting();},15000);
+render();
+if(!setup)refresh().catch(error=>{api.clearSession();access=null;setNotice(error.message);render();});
