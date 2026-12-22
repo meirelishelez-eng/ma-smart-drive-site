@@ -45,13 +45,14 @@ function render(){
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
 }
+let summaryMonth=day().slice(0,7);
 function ariSummary(date=null){
-  const current=s.history.filter(t=>date?t.date===date:t.date.startsWith(day().slice(0,7)));
+  const current=s.history.filter(t=>date?t.date===date:t.date.startsWith(summaryMonth));
   const days=new Map(current.map(t=>[t.date,t.digital+t.cash]));
-  for(const row of s.archive??[])if((date?row.date===date:row.date.startsWith(day().slice(0,7)))&&!days.has(row.date)&&Number.isSafeInteger(row.amount))days.set(row.date,row.amount);
+  for(const row of s.archive??[])if((date?row.date===date:row.date.startsWith(summaryMonth))&&!days.has(row.date)&&Number.isSafeInteger(row.amount))days.set(row.date,row.amount);
   const rows=[...days].sort(([a],[b])=>b.localeCompare(a));
   const total=rows.reduce((n,[,v])=>n+v,0);
-  const fuel=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return date?d===date:d?.startsWith(day().slice(0,7));});
+  const fuel=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return date?d===date:(f.month??d?.slice(0,7))===summaryMonth;});
   const uber=fuel.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0);
   const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
   const pending=fuel.filter(f=>!['Uber/99','Cacau Park'].includes(f.category)).reduce((n,f)=>n+f.amount,0);
@@ -63,7 +64,7 @@ function ariSummary(date=null){
     '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento Cacau <strong>'+brl(cacau)+' · '+percent(cacau)+'</strong></p>'+
     (pending?'<p>Abastecimentos sem categoria: '+brl(pending)+'</p>':'')+
     (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<p>'+show(d)+' · '+brl(v)+'</p>').join('')+'</details>':'')+
-    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.category??'A classificar')+'</p>').join('')+'</details></section>';
+    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category??'A classificar')+'</p>').join('')+'</details></section>';
 }
 function screen(){
   switch(mode){
@@ -84,7 +85,7 @@ function screen(){
       '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
     }
     case 'history':
-      return wrap('Histórico e relatórios',ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
+      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
       s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
@@ -158,6 +159,7 @@ root.addEventListener('input',e=>{
   }
 });
 root.addEventListener('change',async e=>{
+  if(e.target.name==='summaryMonth'){summaryMonth=e.target.value;render();return;}
   if(e.target.name!=='photo'||!e.target.files[0])return;
   const form=e.target.form, status=form.querySelector('[data-ocr]');
   if(!('TextDetector' in window)){status.textContent='Leitura automática indisponível neste navegador. Preencha os campos pela foto.';return;}
