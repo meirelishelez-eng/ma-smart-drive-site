@@ -45,6 +45,26 @@ function render(){
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
 }
+function ariSummary(date=null){
+  const current=s.history.filter(t=>date?t.date===date:t.date.startsWith(day().slice(0,7)));
+  const days=new Map(current.map(t=>[t.date,t.digital+t.cash]));
+  for(const row of s.archive??[])if((date?row.date===date:row.date.startsWith(day().slice(0,7)))&&!days.has(row.date)&&Number.isSafeInteger(row.amount))days.set(row.date,row.amount);
+  const rows=[...days].sort(([a],[b])=>b.localeCompare(a));
+  const total=rows.reduce((n,[,v])=>n+v,0);
+  const fuel=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return date?d===date:d?.startsWith(day().slice(0,7));});
+  const uber=fuel.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0);
+  const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
+  const pending=fuel.filter(f=>!['Uber/99','Cacau Park'].includes(f.category)).reduce((n,f)=>n+f.amount,0);
+  const remaining=total-uber-cacau;
+  const percent=n=>total?(100*n/total).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%':'—';
+  const u=total?Math.min(100,100*uber/total):0, c=total?Math.min(100-u,100*cacau/total):0, net=100-u-c;
+  return '<section aria-label="Distribuição do faturamento" style="display:grid;gap:12px"><h2>Ganhos e abastecimentos da Ari</h2><p>Uber + 99 bruto <strong>'+brl(total)+'</strong></p>'+
+    '<div aria-hidden="true" style="width:min(72vw,230px);aspect-ratio:1;margin:auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient('+(!total?'#dbe1de':'#2871bb 0% '+net+'%,#e77b26 '+net+'% '+(net+u)+'%,#8062bd '+(net+u)+'% 100%')+')"><div style="width:74%;height:74%;border-radius:50%;background:#fffdf9;display:grid;place-content:center;text-align:center"><strong style="font-size:clamp(25px,7vw,43px);color:#205f9b">'+percent(remaining)+'</strong><small>Após abastecimentos</small></div></div>'+
+    '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento Cacau <strong>'+brl(cacau)+' · '+percent(cacau)+'</strong></p>'+
+    (pending?'<p>Abastecimentos sem categoria: '+brl(pending)+'</p>':'')+
+    (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<p>'+show(d)+' · '+brl(v)+'</p>').join('')+'</details>':'')+
+    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.category??'A classificar')+'</p>').join('')+'</details></section>';
+}
 function screen(){
   switch(mode){
     case 'start':case 'resume':
@@ -64,11 +84,11 @@ function screen(){
       '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
     }
     case 'history':
-      return wrap('Histórico e relatórios',s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
+      return wrap('Histórico e relatórios',ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
       s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
-      return selected()?wrap('Relatório diário','<pre id="report-text">'+esc(report(selected(),s.fuel))+'</pre>'+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
+      return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report(selected(),s.fuel))+'</pre>'+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
     case 'allocate':
       return wrap('Rateio em quilômetros','<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',selected()?.allocation?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
     case 'map':return mapScreen();
