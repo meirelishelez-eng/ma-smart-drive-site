@@ -95,7 +95,7 @@ export function report(t, fuel) {
     'Hodômetro inicial: '+kmText(t.start),'Hodômetro final: '+kmText(t.end),
     'Distância medida: '+kmText(t.start==null||t.end==null?null:t.end-t.start),
     parts?'Rateio informado: Uber/99 '+kmText(parts.uber)+' | Cacau '+kmText(parts.cacau)+' | PM '+kmText(parts.pm)+' | Outros '+kmText(parts.outros):'Rateio: a confirmar',
-    ...Object.entries(t.estimates??{}).map(([key,leg])=>(key==='first'?'Antes da primeira corrida':'Após a última corrida')+': '+kmText(leg.km)+' estimados · '+leg.from+' → '+leg.to),
+    ...Object.entries(t.estimates??{}).map(([key,leg])=>(key==='pickup'?'Transporte de Meirelis até o trabalho':key==='first'?'Antes da primeira corrida':'Após a última corrida')+': '+kmText(leg.km)+' estimados · '+leg.from+' → '+leg.to),
     'Combustível pago e vinculado: '+brl(paid),
     ...rows.map(f=>f.id+' · '+show(f.date)+' · '+brl(f.amount)+' · '+f.method+' · '+f.payer),
     'Saldo dos ganhos após o desembolso vinculado: '+brl(total-paid)+' (consumo a confirmar)',
