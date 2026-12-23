@@ -28,6 +28,13 @@ function routeHistory(t){
   const measured=t?.start!=null&&s.last!=null?Math.max(0,s.last-t.start):null;
   return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map')+'</section>';
 }
+function performance(t){
+  const total=t.digital+t.cash;
+  const fuel=s.fuel.filter(f=>f.journeyDate===t.date);
+  const cost=fuel.reduce((n,f)=>n+f.amount,0);
+  const distance=t.start!=null&&s.last!=null?Math.max(0,s.last-t.start):0;
+  return '<section class="card"><h2>Rentabilidade da jornada</h2><p>Abastecimentos vinculados: '+brl(cost)+'</p><p>Saldo após abastecimentos: '+brl(total-cost)+'</p><p>Ganhos por hora: '+(t.hours>0?brl(total/t.hours):'Informe as horas')+'</p><p>Ganhos por KM medido: '+(distance>0?brl(total/distance):'Aguardando KM real')+'</p><small>Saldo de caixa antes de manutenção e demais custos; não equivale ao lucro líquido.</small></section>';
+}
 function render(){
   const t=todayTrip(), total=(t?.cash??0)+(t?.digital??0), {base,ideal}=goals(t?.date??day()), percent=Math.round(total/base*100);
   const header='<header><strong><b>M&amp;A</b> Smart Drive 360</strong>'+(access&&s.active?'<span>● Jornada ativa</span>':'')+'</header>';
@@ -46,7 +53,7 @@ function render(){
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
   '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume'))+'</div>'+
-  (s.active?routeHistory(s.active):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
+  (s.active?routeHistory(s.active)+performance(s.active):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
   '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
@@ -81,7 +88,7 @@ function screen(){
     case 'fuel':
       return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM completo ou últimos três dígitos')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
-      '<label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
+      '<label>Finalidade<select name="category">'+['Uber/99','Cacau Park','PM','Outros','A classificar'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
     case 'agenda': {
       const dates=Object.entries(s.agenda).sort(([a],[b])=>a.localeCompare(b));
@@ -226,7 +233,11 @@ root.addEventListener('submit',async e=>{
       case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
       case 'earn':await persist(earnings(s,f));break;
       case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
-      case 'fuel':await persist(refuel(s,f,crypto.randomUUID()));break;
+      case 'fuel':{
+        const next=refuel(s,f,crypto.randomUUID());
+        next.fuel[0]={...next.fuel[0],category:f.category};
+        await persist(next);break;
+      }
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
       case 'maintenance':await persist(saveServices(s,data.getAll('items'),f.date,odometer(f.km,s.last),day()),'maintenance');break;
       case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
