@@ -1,4 +1,4 @@
-import * as api from './api.mjs';
+import * as api from './api.mjs?v=owner-20261223';
 import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
@@ -45,10 +45,10 @@ function render(){
   }
   if(!access){
     root.innerHTML=header+'<section class="panel"><h1>Entrar no Smart Drive</h1><p id="notice" role="status">'+esc(notice)+'</p>'+
-    (api.configured()?'<form data-form="login">'+field('E-mail','email','email','','required autocomplete="username"')+field('Senha','password','password','','required autocomplete="current-password"')+submit('Entrar')+'</form>':'<p>A configuração do acesso está pendente.</p>')+'</section>';
+    (api.configured()?'<form data-form="login">'+field('E-mail','email','email','meirelishelez@gmail.com','required readonly autocomplete="username"')+field('Senha','password','password','','required autocomplete="current-password"')+submit('Entrar')+'</form>':'<p>A configuração do acesso está pendente.</p>')+'</section>';
     return;
   }
-  root.innerHTML=header+'<section class="greeting"><h1 id="greeting">'+greeting()+'</h1><p>Boa jornada. Deus abençoe!</p></section>'+
+  root.innerHTML=header+'<section class="greeting"><h1 id="greeting">'+greeting().replace('Ariadne','Meirelis')+'</h1><p>Controle da motorista Ariadne.</p></section>'+
   '<section class="card"><p>Ganhos registrados</p><div class="gains"><strong>'+brl(total)+'</strong><aside><b>'+percent+'%</b> da meta base</aside></div>'+
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
@@ -253,6 +253,6 @@ root.addEventListener('submit',async e=>{
     }
   }catch(error){setNotice(error.message);if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;}
 });
-setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting();},15000);
+setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
 if(!setup)refresh().catch(error=>{api.clearSession();access=null;setNotice(error.message);render();});
