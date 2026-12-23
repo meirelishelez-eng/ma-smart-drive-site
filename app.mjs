@@ -26,7 +26,7 @@ function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
   const estimated=legs.reduce((n,[,l])=>n+(Number(l.km)||0),0);
   const measured=t?.start!=null&&s.last!=null?Math.max(0,s.last-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map')+'</section>';
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map')+'</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
@@ -126,9 +126,9 @@ function maintenanceScreen(){
   '<details><summary>Histórico de manutenção</summary>'+rows.map(r=>'<p>'+show(r.date)+' · '+esc(r.item)+' · '+kmText(r.km)+'</p>').join('')+'</details>');
 }
 function mapScreen(){
-  const point=segment==='first'?'Onde deixou Meirelis':'Onde buscou Meirelis';
-  const street=segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
-  return wrap('Estimar KM por endereço','<div class="actions">'+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
+  const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
+  const street=segment==='pickup'?'Rua onde Meirelis embarcou':segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
+  return wrap('Estimar KM por endereço','<div class="actions">'+button('Origem de Meirelis','pickup',segment==='pickup'?'primary':'')+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
     '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
     '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+option('cacau','Cacau Park')+option('pm','PM · CPI-7')+'</select></label>'+
     field(street,'street','search','','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
@@ -209,8 +209,8 @@ root.addEventListener('click',async e=>{
     }
     if(action==='reload'){await refresh();setNotice('Dados atualizados.');return;}
     if(action==='report'||action==='allocate'){target=arg;go(action);return;}
-    if(action==='map'){target=arg??todayTrip()?.date??null;segment='first';picked=null;go('map');return;}
-    if(action==='first'||action==='last'){segment=action;picked=null;go('map');return;}
+    if(action==='map'){target=arg??todayTrip()?.date??null;segment='pickup';picked=null;go('map');return;}
+    if(action==='first'||action==='last'||action==='pickup'){segment=action;picked=null;go('map');return;}
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
     if(action==='pick'){
       picked=candidates[Number(arg)];
@@ -253,7 +253,7 @@ root.addEventListener('submit',async e=>{
       case 'route': {
         const routeResult=form.parentElement.querySelector('#route-result');
         routeResult.textContent='Calculando…';
-        estimate=await api.maps('route',{stop:f.stop,segment,query:f.street,choice:picked});
+        estimate=await api.maps('route',{stop:f.stop,segment:segment==='pickup'?'last':segment,query:f.street,choice:picked});
         if(!routeResult.isConnected)break;
         routeResult.innerHTML='<p><b>'+kmText(estimate.km)+' estimados</b></p><p>'+esc(estimate.from)+' → '+esc(estimate.to)+'</p>'+
           (selected()?button('Confirmar pontos e salvar','save-route','primary'):'');
