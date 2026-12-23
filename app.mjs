@@ -8,7 +8,7 @@ const option=(value,label=value)=>'<option value="'+esc(value)+'">'+esc(label)+'
 const button=(label,action,style='')=>'<button type="button" data-action="'+action+'" class="'+style+'">'+label+'</button>';
 const field=(label,name,type='text',value='',extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>';
 const dateField=()=>field('Data','date','date',day(),'required');
-const kmField=(label='Hodômetro completo')=>field(label,'km','text','','inputmode="numeric" pattern="[0-9]{1,7}" required');
+const kmField=(label='Hodômetro completo',value='')=>field(label,'km','text',value,'inputmode="numeric" pattern="[0-9]{1,7}" required');
 const photo=()=>'<details><summary>Ler foto (opcional)</summary><label>Foto do painel, comprovante ou ganhos<input name="photo" type="file" accept="image/*"></label><p data-ocr aria-live="polite"></p></details>';
 const wrap=(title,content)=>'<section class="panel" id="screen"><h2>'+title+'</h2>'+content+button('Voltar','home')+'</section>';
 const moneyField=(title,name,value=0)=>field(title,name,'text',(value/100).toFixed(2).replace('.',','),'inputmode="decimal" required');
@@ -86,7 +86,7 @@ function screen(){
     case 'earn':case 'close':
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM completo ou últimos três dígitos')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
       '<label>Finalidade<select name="category">'+['Uber/99','Cacau Park','PM','Outros','A classificar'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
@@ -211,6 +211,7 @@ root.addEventListener('click',async e=>{
       return;
     }
     if(action==='save-route'&&estimate&&selected()){
+      if(selected().estimates?.[segment]&&!confirm('Substituir a estimativa anterior deste trecho? Não será somada duas vezes.'))return;
       busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
     }
     if(action==='copy'){
@@ -232,7 +233,7 @@ root.addEventListener('submit',async e=>{
       case 'login':await api.login(f.email,f.password);await refresh();break;
       case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
       case 'earn':await persist(earnings(s,f));break;
-      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
+      case 'close':if(!confirm('Confirma os ganhos e o KM final real da jornada?'))break;target=s.active.date;await persist(earnings(s,f,true),'report');break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         next.fuel[0]={...next.fuel[0],category:f.category};
