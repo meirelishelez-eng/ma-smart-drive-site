@@ -52,7 +52,7 @@ function render(){
   '<section class="card"><p>Ganhos registrados</p><div class="gains"><strong>'+brl(total)+'</strong><aside><b>'+percent+'%</b> da meta base</aside></div>'+
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
-  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume'))+'</div>'+
+  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
   (s.active?routeHistory(s.active)+performance(s.active):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
   '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
@@ -193,6 +193,14 @@ root.addEventListener('click',async e=>{
   const [action,arg]=el.dataset.action.split(':');
   try{
     if(action==='logout'){await api.logout();access=null;s=empty();go('home');return;}
+    if(action==='restore-test'){
+      if(!confirm('Remover os R$ 20 de teste e reabrir a jornada de 23/12, preservando o KM inicial registrado?'))return;
+      busy=true;
+      try{await refresh();const t=s.history.find(x=>x.date==='2026-12-23');
+      if(s.active||!t||t.digital+t.cash!==2000||t.start==null)throw Error('Registro mudou ou KM inicial não confirmado. Nenhuma alteração realizada.');
+      const {allocation,...rest}=t;
+      await persist({...s,history:s.history.filter(x=>x!==t),active:{...rest,end:null,digital:0,cash:0,revision:(t.revision??0)+1}});}finally{busy=false;}return;
+    }
     if(action==='remove-test'){
       if(!confirm('Remover somente os R$ 20 de teste? O KM inicial e a jornada serão preservados.'))return;
       busy=true;
