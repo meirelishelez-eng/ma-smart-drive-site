@@ -12,15 +12,20 @@ async function request(path,{method='GET',body,token}={}){
   if(!response.ok)throw Error(response.status===401?'Confira seu login.':response.status===403?'Acesso não autorizado.':response.status===422&&typeof result?.error==='string'?result.error:'O serviço não concluiu a solicitação.');
   return result;
 }
+const ownerEmail='meirelishelez@gmail.com';
+async function verifyOwner(access){
+  const user=await request('/auth/v1/user',{token:access});
+  if(user?.email?.toLowerCase()!==ownerEmail){clearSession();throw Error('Acesso exclusivo do administrador.');}
+}
 function keep(session){sessionStorage.setItem(storageKey,JSON.stringify(session));return session.access_token;}
 export async function token(){
   const session=readSession();
   if(!session?.access_token)return null;
-  if((session.expires_at??0)*1000>Date.now()+30000)return session.access_token;
-  try{return keep(await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:session.refresh_token}}));}
+  if((session.expires_at??0)*1000>Date.now()+30000){await verifyOwner(session.access_token);return session.access_token;}
+  try{const fresh=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:session.refresh_token}});await verifyOwner(fresh.access_token);return keep(fresh);}
   catch{clearSession();return null;}
 }
-export async function login(email,password){return keep(await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}));}
+export async function login(email,password){if(email.trim().toLowerCase()!==ownerEmail)throw Error('Acesso exclusivo do administrador.');const fresh=await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email:email.trim(),password}});await verifyOwner(fresh.access_token);return keep(fresh);}
 export function acceptInvitation(url = window.location) {
   const fields=new URLSearchParams(url.hash.slice(1));
   if(!['invite','recovery'].includes(fields.get('type')))return false;
