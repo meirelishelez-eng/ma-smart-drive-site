@@ -22,6 +22,12 @@ const selected=()=>s.active?.date===target?s.active:s.history.find(t=>t.date===t
 const allTrips=()=>[...(s.active?[s.active]:[]),...s.history];
 function setNotice(message){notice=message;const node=document.querySelector('#notice');if(node)node.textContent=message;}
 function go(next){mode=next;estimate=null;notice='';render();document.querySelector('#screen')?.scrollIntoView({block:'start'});}
+function routeHistory(t){
+  const legs=Object.entries(t?.estimates??{});
+  const estimated=legs.reduce((n,[,l])=>n+(Number(l.km)||0),0);
+  const measured=t?.start!=null&&s.last!=null?Math.max(0,s.last-t.start):null;
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map')+'</section>';
+}
 function render(){
   const t=todayTrip(), total=(t?.cash??0)+(t?.digital??0), {base,ideal}=goals(t?.date??day()), percent=Math.round(total/base*100);
   const header='<header><strong><b>M&amp;A</b> Smart Drive 360</strong>'+(access&&s.active?'<span>● Jornada ativa</span>':'')+'</header>';
@@ -39,8 +45,8 @@ function render(){
   '<section class="card"><p>Ganhos registrados</p><div class="gains"><strong>'+brl(total)+'</strong><aside><b>'+percent+'%</b> da meta base</aside></div>'+
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
-  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close'):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume'))+'</div>'+
-  '<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
+  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume'))+'</div>'+
+  (s.active?routeHistory(s.active):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
   '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
@@ -73,7 +79,7 @@ function screen(){
     case 'earn':case 'close':
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM completo ou últimos três dígitos')+moneyField('Valor','amount')+
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM completo ou últimos três dígitos')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
       '<label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
@@ -116,7 +122,7 @@ function mapScreen(){
   const point=segment==='first'?'Onde deixou Meirelis':'Onde buscou Meirelis';
   const street=segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
   return wrap('Estimar KM por endereço','<div class="actions">'+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
-    '<p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
+    '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
     '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+option('cacau','Cacau Park')+option('pm','PM · CPI-7')+'</select></label>'+
     field(street,'street','search','','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
     '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
@@ -180,6 +186,12 @@ root.addEventListener('click',async e=>{
   const [action,arg]=el.dataset.action.split(':');
   try{
     if(action==='logout'){await api.logout();access=null;s=empty();go('home');return;}
+    if(action==='remove-test'){
+      if(!confirm('Remover somente os R$ 20 de teste? O KM inicial e a jornada serão preservados.'))return;
+      busy=true;
+      try{await refresh();if(s.active?.date!=='2026-12-23'||s.active.digital+s.active.cash!==2000)throw Error('Ganhos mudaram. Confira e ajuste manualmente em Atualizar ganhos.');
+      await persist({...s,active:{...s.active,digital:0,cash:0,revision:s.active.revision+1}});}finally{busy=false;}return;
+    }
     if(action==='reload'){await refresh();setNotice('Dados atualizados.');return;}
     if(action==='report'||action==='allocate'){target=arg;go(action);return;}
     if(action==='map'){target=arg??todayTrip()?.date??null;segment='first';picked=null;go('map');return;}
@@ -192,7 +204,7 @@ root.addEventListener('click',async e=>{
       return;
     }
     if(action==='save-route'&&estimate&&selected()){
-      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:estimate},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
+      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
     }
     if(action==='copy'){
       try{await navigator.clipboard.writeText(report(selected(),s.fuel));setNotice('Relatório copiado.');}
