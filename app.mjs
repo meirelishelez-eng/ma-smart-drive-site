@@ -95,10 +95,10 @@ function ariSummary(date=null){
   const u=total?Math.min(100,100*uber/total):0, c=total?Math.min(100-u,100*0/total):0, net=100-u-c;
   return '<section aria-label="Distribuição do faturamento" style="display:grid;gap:12px"><h2>Ganhos e abastecimentos da Ari</h2><p>Uber + 99 bruto <strong>'+brl(total)+'</strong></p>'+
     '<div aria-hidden="true" style="width:min(72vw,230px);aspect-ratio:1;margin:auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient('+(!total?'#dbe1de':'#2871bb 0% '+net+'%,#e77b26 '+net+'% '+(net+u)+'%,#8062bd '+(net+u)+'% 100%')+')"><div style="width:74%;height:74%;border-radius:50%;background:#fffdf9;display:grid;place-content:center;text-align:center"><strong style="font-size:clamp(25px,7vw,43px);color:#205f9b">'+percent(remaining)+'</strong><small>Após abastecimentos</small></div></div>'+
-    '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Custo Cacau (fora do Uber) <strong>'+brl(cacau)+' · '+percent(cacau)+'</strong></p>'+
-    (pm?'<p>Custo PM (fora do Uber): '+brl(pm)+'</p>':'')+(pending?'<p>Outros / sem categoria: '+brl(pending)+'</p>':'')+
+    '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento outros <strong>'+brl(cacau+pm+pending)+' · '+percent(cacau+pm+pending)+'</strong></p>'+
+    
     (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<p>'+show(d)+' · '+brl(v)+'</p>').join('')+'</details>':'')+
-    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category??'A classificar')+'</p>').join('')+'</details></section>';
+    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
 }
 
 function rateioData(date){
@@ -116,9 +116,9 @@ function rateioData(date){
  const split=valid?Object.fromEntries(['uber','cacau','pm','outros'].map(k=>[k,Math.floor(fuelTotal*parts[k]/distance)])):null;
  if(split){let rest=fuelTotal-Object.values(split).reduce((n,v)=>n+v,0);for(const k of ['uber','cacau','pm','outros'].sort((a,b)=>(fuelTotal*parts[b]/distance-split[b])-(fuelTotal*parts[a]/distance-split[a]))){if(rest>0){split[k]++;rest--;}}}
  const optional=t?.optionalReserves??{}, college=optional.college??0, vehicle=optional.vehicle??0;
- const net=total-(split?split.uber:fuelTotal)-costs-reserve-college-vehicle;
+ const net=total-(split?split.uber:uber)-costs-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento Uber: '+brl(uber)+' · '+pct(uber),'Abastecimento Cacau: '+brl(cacau)+' · '+pct(cacau),'Outros abastecimentos: '+brl(other)+' · '+pct(other),...(split?['RATEIO DO ABASTECIMENTO POR KM (estimativa)','Uber/99: '+brl(split.uber)+' · '+(100*parts.uber/distance).toFixed(1)+'% dos KM','Cacau: '+brl(split.cacau)+' · '+(100*parts.cacau/distance).toFixed(1)+'% dos KM','PM: '+brl(split.pm)+' · '+(100*parts.pm/distance).toFixed(1)+'% dos KM','Outros: '+brl(split.outros)+' · '+(100*parts.outros/distance).toFixed(1)+'% dos KM']:['Rateio de combustível pendente: salve o rateio KM da jornada.']),'Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimentos registrados e reserva.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
 }
 function reserveOptions(t){
  if(!t)return '';
@@ -127,7 +127,7 @@ function reserveOptions(t){
 }
 function financeExport(){
  const t=selected();if(!t)return rateioData(target).join('\n');
- return ['PROJETO LIBERDADE 360 — IMPORTAR E CONCILIAR SEM DUPLICIDADE',report({...t,allocation:automaticParts(t)??t.allocation},s.fuel),...rateioData(target),'Rateio é gerencial: não lançar novamente os abastecimentos nem as reservas como despesas pagas.'].join('\n');
+ return ['PROJETO LIBERDADE 360 — IMPORTAR E CONCILIAR SEM DUPLICIDADE','UBER-'+t.date+' · Revisão '+t.revision,'Ganhos digitais: '+brl(t.digital)+' | Espécie: '+brl(t.cash),'Hodômetro: '+kmText(t.start)+' → '+kmText(t.end),...rateioData(target),...s.fuel.filter(f=>(f.journeyDate??f.date)===t.date).map(f=>'Comprovante '+f.id+' · '+brl(f.amount)+' · '+f.method+' · '+f.payer),'Rateio é gerencial: não lançar novamente os abastecimentos nem as reservas como despesas pagas.'].join('\n');
 }
 function dailyPanel(){
  const t=selected();if(!t)return '';
@@ -151,7 +151,7 @@ function screen(){
     case 'fuel':
       return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
-      '<label>Finalidade<select name="category">'+['Uber/99','Cacau Park','PM','Outros','A classificar'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
+      '<label>Finalidade<select name="category">'+['Uber/99','Outros'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
     case 'agenda': {
       const dates=Object.entries(s.agenda).sort(([a],[b])=>a.localeCompare(b));
