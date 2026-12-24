@@ -14,11 +14,15 @@ export function goals(date) {
   return {base:date === '2026-12-20' ? 24000 : 35000,ideal:null};
 }
 export function cents(text) {
+  text=String(text??'').trim().replace(/^R\$\s*/,'');
+  if(/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(text))text=text.replace(/\./g,'');
   if(!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(text)) throw Error('Informe um valor em reais.');
   const [whole, decimal=''] = text.replace(',','.').split('.');
   return Number(whole)*100+Number(decimal.padEnd(2,'0'));
 }
 export function odometer(text, previous, short = false) {
+  text=String(text??'').trim().replace(/\s*km$/i,'');
+  if(/^\d{1,3}(\.\d{3})+$/.test(text))text=text.replace(/\./g,'');
   if(!/^\d{1,7}$/.test(text)) throw Error('Informe o hodômetro em números.');
   if(text.length >= 4) return Number(text);
   if(!short || text.length !== 3 || previous == null) throw Error('Informe o hodômetro completo.');
@@ -41,7 +45,7 @@ export function launch(s, fields, today = day()) {
 }
 export function earnings(s, f, close=false) {
   if(!s.active) throw Error('Abra uma jornada.');
-  const trip={...s.active,digital:cents(f.digital),cash:cents(f.cash)};
+  const trip={...s.active,digital:cents(f.digital),cash:cents(f.cash),revision:(s.active.revision??0)+1};
   if(f.hours) {
     const hours=Number(f.hours.replace(',','.'));
     if(!(hours>0&&hours<=24)) throw Error('Confira as horas trabalhadas.');
@@ -52,7 +56,7 @@ export function earnings(s, f, close=false) {
   }
   if(!close) return {...s,active:trip};
   const end=odometer(f.km,s.last,true);
-  if(end<Math.max(s.last??0,trip.anchor)) throw Error('Confira o hodômetro final.');
+  if(end<Math.max(s.last??0,trip.anchor)) throw Error('KM final deve ser igual ou superior a '+kmText(Math.max(s.last??0,trip.anchor))+'. Confira o painel do veículo.');
   return {...s,last:end,active:null,history:[{...trip,end},...s.history],agenda:{...s.agenda,[trip.date]:'Trabalhou'}};
 }
 export function refuel(s,f,id,today=day()) {
