@@ -126,7 +126,7 @@ function screen(){
     case 'report':
       return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report(selected(),s.fuel))+'</pre>'+button('Rateio automático','rateio:'+esc(target),'primary')+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
     case 'allocate':
-      return wrap('Rateio em quilômetros',button('Abrir rateio financeiro automático','rateio:'+esc(target),'primary')+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',selected()?.allocation?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
+      return wrap('Rateio em quilômetros',button('CALCULAR RATEIO AUTOMÁTICO KM','auto-km','primary')+'<p id="km-auto-result" aria-live="polite"></p>'+button('Abrir rateio financeiro automático','rateio:'+esc(target))+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',selected()?.allocation?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
     case 'map':return mapScreen();
     case 'maintenance':return maintenanceScreen();
     default:return '';
@@ -239,6 +239,22 @@ root.addEventListener('click',async e=>{
       await persist({...s,active:{...s.active,digital:0,cash:0,revision:s.active.revision+1}});}finally{busy=false;}return;
     }
     if(action==='reload'){await refresh();setNotice('Dados atualizados.');return;}
+    if(action==='auto-km'){
+      const t=selected(), form=root.querySelector('[data-form=allocate]'), result=root.querySelector('#km-auto-result');
+      if(!t||t.start==null||t.end==null||t.end<t.start)throw Error('Hodômetros inicial e final são necessários.');
+      const total=t.end-t.start, legs=t.estimates??{}, parts={uber:0,cacau:0,pm:0,outros:0};
+      const pickup=legs.pickup, km=Number(pickup?.km??0);
+      const dest=String(pickup?.stop??pickup?.to??'').toLowerCase();
+      if(pickup&&(!Number.isFinite(km)||km<0))throw Error('Confira a distância do deslocamento.');
+      if(pickup){const key=/cacau/.test(dest)?'cacau':/cpi.?7|polícia militar|policia militar|^pm$/.test(dest)?'pm':'outros';parts[key]=Math.round(km);}
+      const outside=parts.cacau+parts.pm+parts.outros;
+      if(outside>total)throw Error('Deslocamentos estimados excedem a distância medida.');
+      parts.uber=total-outside;
+      for(const [key,value] of Object.entries(parts))form.elements[key].value=value;
+      const reposition=['first','last'].reduce((n,k)=>n+(Number(legs[k]?.km)||0),0);
+      result.textContent='Total medido: '+kmText(total)+' | Fora Uber registrado (estimado): '+kmText(outside)+' | Uber por diferença: '+kmText(parts.uber)+' | Deslocamentos antes/depois das corridas: '+kmText(reposition)+' estimados, já incluídos no saldo Uber. KM de corrida efetiva não comprovado. '+(!pickup?'Sem trajeto de Meirelis registrado. ':'')+'Confira outros deslocamentos e confirme em Salvar.';
+      return;
+    }
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
     if(action==='rateio-copy'){await navigator.clipboard.writeText(rateioData(target).join('\n'));setNotice('Resumo copiado.');return;}
     if(action==='rateio-share'){window.open('https://wa.me/?text='+encodeURIComponent(rateioData(target).join('\n')),'_blank','noopener,noreferrer');return;}
@@ -288,6 +304,7 @@ root.addEventListener('submit',async e=>{
         const routeResult=form.parentElement.querySelector('#route-result');
         routeResult.textContent='Calculando…';
         estimate=await api.maps('route',{stop:f.stop,segment:segment==='pickup'?'last':segment,query:f.street,choice:picked});
+        estimate={...estimate,stop:f.stop};
         if(!routeResult.isConnected)break;
         routeResult.innerHTML='<p><b>'+kmText(estimate.km)+' estimados</b></p><p>'+esc(estimate.from)+' → '+esc(estimate.to)+'</p>'+
           (selected()?button('Confirmar pontos e salvar','save-route','primary'):'');
