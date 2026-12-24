@@ -15,7 +15,7 @@ export function goals(date) {
 }
 export function cents(text) {
   text=String(text??'').trim().replace(/^R\$\s*/,'');
-  if(/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(text))text=text.replace(/\./g,'');
+  if(/^\d{1,3}(\.\d{3})+(?:,\d{1,2})?$/.test(text))text=text.replace(/\./g,'');
   if(!/^\d{1,6}(?:[.,]\d{1,2})?$/.test(text)) throw Error('Informe um valor em reais.');
   const [whole, decimal=''] = text.replace(',','.').split('.');
   return Number(whole)*100+Number(decimal.padEnd(2,'0'));
@@ -42,6 +42,15 @@ export function launch(s, fields, today = day()) {
   const start=resume?(initial?odometer(initial,s.last):null):anchor;
   if(anchor<(s.last??0)||start!==null&&(start<(s.last??0)||start>anchor)) throw Error('Confira o hodômetro inicial e o último registro.');
   return {...s,last:anchor,other:s.other+(s.last!==null&&start!==null?start-s.last:0),active:{date,start,anchor,end:null,digital:0,cash:0,revision:1}};
+}
+// Edit the existing record, without reopening a closed trip or changing its KM.
+export function correctEarnings(s,date,f) {
+  const trip=s.active?.date===date?s.active:s.history.find(t=>t.date===date);
+  if(trip) return changeTrip(s,date,t=>({...t,digital:cents(f.digital),cash:cents(f.cash),revision:(t.revision??0)+1}));
+  const matches=(s.archive??[]).filter(t=>t.date===date);
+  if(matches.length!==1)throw Error('Registro de ganhos não encontrado ou duplicado.');
+  const amount=cents(f.amount);
+  return {...s,archive:s.archive.map(t=>t.date===date?{...t,amount}:t)};
 }
 export function earnings(s, f, close=false) {
   if(!s.active) throw Error('Abra uma jornada.');
@@ -109,3 +118,4 @@ export function report(t, fuel) {
     ...(t.hours?['Horas: '+t.hours+' · Ganhos/h: '+brl(total/t.hours)]:[]),
   ].join('\n');
 }
+
