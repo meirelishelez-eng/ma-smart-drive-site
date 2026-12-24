@@ -115,10 +115,11 @@ function rateioData(date){
  const valid=distance>0&&parts&&['uber','cacau','pm','outros'].every(k=>Number.isFinite(parts[k])&&parts[k]>=0)&&Object.values(parts).reduce((n,v)=>n+v,0)===distance;
  const split=valid?Object.fromEntries(['uber','cacau','pm','outros'].map(k=>[k,Math.floor(fuelTotal*parts[k]/distance)])):null;
  if(split){let rest=fuelTotal-Object.values(split).reduce((n,v)=>n+v,0);for(const k of ['uber','cacau','pm','outros'].sort((a,b)=>(fuelTotal*parts[b]/distance-split[b])-(fuelTotal*parts[a]/distance-split[a]))){if(rest>0){split[k]++;rest--;}}}
+ const liters=fuel.reduce((n,f)=>n+(Number(f.liters)||0),0), complete=fuel.length>0&&fuel.every(f=>Number(f.liters)>0);
  const optional=t?.optionalReserves??{}, college=optional.college??0, vehicle=optional.vehicle??0;
  const net=total-(split?split.uber:uber)-costs-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: '+brl(Math.round(fuelTotal/distance))]:[]),...(complete&&distance>0?['Litros abastecidos: '+liters.toFixed(2).replace('.',','),'Consumo aparente Grand Siena 1.0 2020: '+(distance/liters).toFixed(2).replace('.',',')+' km/l (estimativa; não mede consumo real do tanque)']:['Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
 }
 function reserveOptions(t){
  if(!t)return '';
@@ -149,7 +150,7 @@ function screen(){
     case 'earn':case 'close':
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor','amount')+'<p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor','amount')+'<details><summary>Consumo do Grand Siena (opcional)</summary>'+field('Litros abastecidos','liters','number','','min="0.01" step="0.001"')+field('Preço por litro (R$)','literPrice','number','','min="0.01" step="0.001"')+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label></details><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
       '<label>Finalidade<select name="category">'+['Uber/99','Outros'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
@@ -336,7 +337,9 @@ root.addEventListener('submit',async e=>{
       case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
-        next.fuel[0]={...next.fuel[0],category:f.category};
+        const liters=Number(f.liters)||null, price=Number(f.literPrice)||null;
+        if((liters!==null&&liters<=0)||(price!==null&&price<=0))throw Error('Confira litros e preço.');
+        next.fuel[0]={...next.fuel[0],category:f.category,liters:liters??(price?next.fuel[0].amount/100/price:null),literPrice:price,fuelType:f.fuelType};
         await persist(next);break;
       }
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
