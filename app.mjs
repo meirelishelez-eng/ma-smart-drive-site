@@ -54,11 +54,32 @@ function render(){
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
   '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
   (s.active?routeHistory(s.active)+performance(s.active)+(s.active.date==='2026-12-23'&&s.last===200356?button('Corrigir KM inicial para 200.327','correct-test-km','primary'):''):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
-  '<div class="actions">'+button('RATEIO FINANCEIRO AUTOMÁTICO','rateio','primary')+'</div><nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Rateio automático','rateio','primary')+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
+  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
 }
 let summaryMonth=day().slice(0,7);
+function automaticParts(t){
+ if(!t||t.start==null||t.end==null||t.end<=t.start)return null;
+ const total=t.end-t.start, p={uber:0,cacau:0,pm:0,outros:0};let recognized=0;
+ for(const [key,l] of Object.entries(t.estimates??{})){
+  const label=[l.stop,l.from,l.to].join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const category=/cacau/.test(label)?'cacau':/\b(?:o?pm|pmesp|copom)\b|cpi[\s-]*7|policia militar/.test(label)?'pm':key==='pickup'?'outros':null;
+  const km=Number(l.km);if(category&&Number.isFinite(km)&&km>=0){p[category]+=km;recognized++;}
+ }
+ if(!recognized)return t.allocation??null;
+ for(const k of ['cacau','pm','outros'])p[k]=Math.max(Math.round(p[k]),Number(t.allocation?.[k])||0);
+ p.uber=total-p.cacau-p.pm-p.outros;
+ return p.uber>=0?p:null;
+}
+function fuelSplit(t,amount){
+ const p=automaticParts(t), d=t?.end-t?.start;
+ if(!p||!(d>0)||Object.values(p).some(v=>!Number.isFinite(v)||v<0)||Object.values(p).reduce((n,v)=>n+v,0)!==d)return null;
+ const keys=['uber','cacau','pm','outros'], result=Object.fromEntries(keys.map(k=>[k,Math.floor(amount*p[k]/d)]));
+ let rest=amount-Object.values(result).reduce((n,v)=>n+v,0);
+ for(const k of keys.sort((a,b)=>(amount*p[b]/d-result[b])-(amount*p[a]/d-result[a])))if(rest>0){result[k]++;rest--;}
+ return result;
+}
 function ariSummary(date=null){
   const current=s.history.filter(t=>date?t.date===date:t.date.startsWith(summaryMonth));
   const days=new Map(current.map(t=>[t.date,t.digital+t.cash]));
@@ -66,16 +87,16 @@ function ariSummary(date=null){
   const rows=[...days].sort(([a],[b])=>b.localeCompare(a));
   const total=rows.reduce((n,[,v])=>n+v,0);
   const fuel=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return date?d===date:(f.month??d?.slice(0,7))===summaryMonth;});
-  const uber=fuel.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0);
-  const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
-  const pending=fuel.filter(f=>!['Uber/99','Cacau Park'].includes(f.category)).reduce((n,f)=>n+f.amount,0);
-  const remaining=total-uber-cacau;
+  let uber=0,cacau=0,pm=0,pending=0;
+  const grouped=new Map();for(const f of fuel){const d=f.journeyDate??f.date;grouped.set(d,[...(grouped.get(d)??[]),f]);}
+  for(const [d,fs] of grouped){const split=fuelSplit(allTrips().find(t=>t.date===d),fs.reduce((n,f)=>n+f.amount,0));if(split){uber+=split.uber;cacau+=split.cacau;pm+=split.pm;pending+=split.outros;}else for(const f of fs){if(f.category==='Uber/99')uber+=f.amount;else if(f.category==='Cacau Park')cacau+=f.amount;else if(f.category==='PM')pm+=f.amount;else pending+=f.amount;}}
+  const remaining=total-uber;
   const percent=n=>total?(100*n/total).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%':'—';
-  const u=total?Math.min(100,100*uber/total):0, c=total?Math.min(100-u,100*cacau/total):0, net=100-u-c;
+  const u=total?Math.min(100,100*uber/total):0, c=total?Math.min(100-u,100*0/total):0, net=100-u-c;
   return '<section aria-label="Distribuição do faturamento" style="display:grid;gap:12px"><h2>Ganhos e abastecimentos da Ari</h2><p>Uber + 99 bruto <strong>'+brl(total)+'</strong></p>'+
     '<div aria-hidden="true" style="width:min(72vw,230px);aspect-ratio:1;margin:auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient('+(!total?'#dbe1de':'#2871bb 0% '+net+'%,#e77b26 '+net+'% '+(net+u)+'%,#8062bd '+(net+u)+'% 100%')+')"><div style="width:74%;height:74%;border-radius:50%;background:#fffdf9;display:grid;place-content:center;text-align:center"><strong style="font-size:clamp(25px,7vw,43px);color:#205f9b">'+percent(remaining)+'</strong><small>Após abastecimentos</small></div></div>'+
-    '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento Cacau <strong>'+brl(cacau)+' · '+percent(cacau)+'</strong></p>'+
-    (pending?'<p>Abastecimentos sem categoria: '+brl(pending)+'</p>':'')+
+    '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Custo Cacau (fora do Uber) <strong>'+brl(cacau)+' · '+percent(cacau)+'</strong></p>'+
+    (pm?'<p>Custo PM (fora do Uber): '+brl(pm)+'</p>':'')+(pending?'<p>Outros / sem categoria: '+brl(pending)+'</p>':'')+
     (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<p>'+show(d)+' · '+brl(v)+'</p>').join('')+'</details>':'')+
     '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category??'A classificar')+'</p>').join('')+'</details></section>';
 }
@@ -90,7 +111,7 @@ function rateioData(date){
  const other=fuel.reduce((n,f)=>n+f.amount,0)-uber-cacau;
  const rate=Math.max(0,Math.min(100,Number(document.querySelector('#rateio-percent')?.value??10)||0));
  const reserve=Math.round(total*rate/100), costs=t?.otherCosts??0;
- const parts=t?.allocation, distance=t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
+ const parts=automaticParts(t), distance=t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
  const valid=distance>0&&parts&&['uber','cacau','pm','outros'].every(k=>Number.isFinite(parts[k])&&parts[k]>=0)&&Object.values(parts).reduce((n,v)=>n+v,0)===distance;
  const split=valid?Object.fromEntries(['uber','cacau','pm','outros'].map(k=>[k,Math.floor(fuelTotal*parts[k]/distance)])):null;
  if(split){let rest=fuelTotal-Object.values(split).reduce((n,v)=>n+v,0);for(const k of ['uber','cacau','pm','outros'].sort((a,b)=>(fuelTotal*parts[b]/distance-split[b])-(fuelTotal*parts[a]/distance-split[a]))){if(rest>0){split[k]++;rest--;}}}
@@ -125,13 +146,13 @@ function screen(){
       '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
     }
     case 'history':
-      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Rateio financeiro','rateio:'+esc(t.date),'primary')+button('Ratear KM','allocate:'+esc(t.date))+'</div>').join('')+
+      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Rateio KM e combustível','allocate:'+esc(t.date))+'</div>').join('')+
       s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
-      return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report(selected(),s.fuel))+'</pre>'+button('Rateio automático','rateio:'+esc(target),'primary')+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
+      return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report({...selected(),allocation:automaticParts(selected())??selected().allocation},s.fuel))+'</pre>'+button('Rateio automático','rateio:'+esc(target),'primary')+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
     case 'allocate':
-      return wrap('Rateio em quilômetros',button('CALCULAR RATEIO AUTOMÁTICO KM','auto-km','primary')+'<p id="km-auto-result" aria-live="polite"></p>'+button('Abrir rateio financeiro automático','rateio:'+esc(target))+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',selected()?.allocation?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
+      return wrap('Rateio em quilômetros','<p>Rateio calculado ao abrir. Confira as estimativas e ajuste se necessário.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
     case 'map':return mapScreen();
     case 'maintenance':return maintenanceScreen();
     default:return '';
@@ -177,6 +198,7 @@ async function lookup(broad=false){
   }catch(error){if(request===lookupNumber&&result.isConnected)result.textContent=error.message;}
 }
 async function persist(next,after='home'){
+  next={...next,history:next.history.map(t=>{const p=automaticParts(t);return p?{...t,allocation:p}:t;})};
   const fresh=await api.token();
   if(!fresh)throw Error('Entre novamente para salvar.');
   version=await api.saveState(fresh,version,next);
