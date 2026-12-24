@@ -1,5 +1,5 @@
 import * as api from './api.mjs?v=owner-20261223';
-import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs';
+import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=close-20261224';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
 const root = document.querySelector('#app');
@@ -8,7 +8,7 @@ const option=(value,label=value)=>'<option value="'+esc(value)+'">'+esc(label)+'
 const button=(label,action,style='')=>'<button type="button" data-action="'+action+'" class="'+style+'">'+label+'</button>';
 const field=(label,name,type='text',value='',extra='')=>'<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></label>';
 const dateField=()=>field('Data','date','date',day(),'required');
-const kmField=(label='Hodômetro completo',value='')=>field(label,'km','text',value,'inputmode="numeric" pattern="[0-9]{1,7}" required');
+const kmField=(label='Hodômetro completo',value='')=>field(label,'km','text',value,'inputmode="numeric" required');
 const photo=()=>'<details><summary>Ler foto (opcional)</summary><label>Foto do painel, comprovante ou ganhos<input name="photo" type="file" accept="image/*"></label><p data-ocr aria-live="polite"></p></details>';
 const wrap=(title,content)=>'<section class="panel" id="screen"><h2>'+title+'</h2>'+content+button('Voltar','home')+'</section>';
 const moneyField=(title,name,value=0)=>field(title,name,'text',(value/100).toFixed(2).replace('.',','),'inputmode="decimal" required');
@@ -248,7 +248,7 @@ root.addEventListener('submit',async e=>{
       case 'login':await api.login(f.email,f.password);await refresh();break;
       case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
       case 'earn':await persist(earnings(s,f));break;
-      case 'close':if(!confirm('Confirma os ganhos e o KM final real da jornada?'))break;target=s.active.date;await persist(earnings(s,f,true),'report');break;
+      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         next.fuel[0]={...next.fuel[0],category:f.category};
@@ -267,7 +267,7 @@ root.addEventListener('submit',async e=>{
         break;
       }
     }
-  }catch(error){setNotice(error.message);if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;}
+  }catch(error){setNotice(error.message);let msg=form.querySelector('[data-save-error]');if(!msg){msg=document.createElement('p');msg.dataset.saveError='true';msg.setAttribute('role','alert');msg.style.color='#b42318';form.append(msg);}msg.textContent=error.message;if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;}
 });
 setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
