@@ -1,5 +1,5 @@
 import * as api from './api.mjs?v=session-20261224-v15';
-import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=close-20261224';
+import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=ganhos-20261224-v16';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
 const root = document.querySelector('#app');
@@ -11,17 +11,21 @@ const dateField=()=>field('Data','date','date',day(),'required');
 const kmField=(label='Hodômetro completo',value='')=>field(label,'km','text',value,'inputmode="numeric" required');
 const photo=()=>'<details><summary>Ler foto (opcional)</summary><label>Foto do painel, comprovante ou ganhos<input name="photo" type="file" accept="image/*"></label><p data-ocr aria-live="polite"></p></details>';
 const wrap=(title,content)=>'<section class="panel" id="screen"><h2>'+title+'</h2>'+content+button('Voltar','home')+'</section>';
-const moneyField=(title,name,value=0)=>field(title,name,'text',(value/100).toFixed(2).replace('.',','),'inputmode="decimal" required');
-const optionalMoney=(label,name,value)=>field(label,name,'text',value==null?'':(value/100).toFixed(2).replace('.',','),'inputmode="decimal"');
+const moneyText=value=>(value/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+const moneyField=(title,name,value=0,required=true)=>'<label>'+title+'<span class="money-input"><span aria-hidden="true">R$</span><input name="'+name+'" type="text" inputmode="decimal" data-money autocomplete="off" placeholder="0,00" value="'+esc(value==null?'':moneyText(value))+'" '+(required?'required':'')+'></span></label>';
+const optionalMoney=(label,name,value)=>moneyField(label,name,value??null,false);
 const submit=(label='Salvar')=>'<button class="primary" type="submit">'+label+'</button>';
-let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='';
+let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='',readOnlyAfterClose=false,pendingScreen=null;
 api.acceptInvitation();
 let setup=api.passwordSetupPending();
 const todayTrip=()=>s.active??s.history.find(t=>t.date===day());
 const selected=()=>s.active?.date===target?s.active:s.history.find(t=>t.date===target);
 const allTrips=()=>[...(s.active?[s.active]:[]),...s.history];
 function setNotice(message){notice=message;const node=document.querySelector('#notice');if(node)node.textContent=message;}
-function go(next){mode=next;estimate=null;notice='';render();document.querySelector('#screen')?.scrollIntoView({block:'start'});}
+function go(next){
+  if(readOnlyAfterClose){pendingScreen=next;access=null;notice='Jornada encerrada. Entre novamente para continuar.';render();return;}
+  mode=next;estimate=null;notice='';render();document.querySelector('#screen')?.scrollIntoView({block:'start'});
+}
 function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
   const estimated=legs.reduce((n,[,l])=>n+(Number(l.km)||0),0);
@@ -52,7 +56,8 @@ function render(){
   '<section class="card"><p>Ganhos registrados</p><div class="gains"><strong>'+brl(total)+'</strong><aside><b>'+percent+'%</b> da meta base</aside></div>'+
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
-  '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
+  '<div class="actions">'+(s.active?button('Atualizar / corrigir ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
+  (!s.active&&t?'<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(t.date))+'</div>':'')+
   (s.active?routeHistory(s.active)+performance(s.active)+(s.active.date==='2026-12-23'&&s.last===200356?button('Corrigir KM inicial para 200.327','correct-test-km','primary'):''):'')+(s.active?'':'<details><summary>Ferramentas de deslocamento</summary>'+button('Estimar KM por endereço','map')+'</details>')+
   '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+'</nav><details><summary>Mais opções</summary>'+button('Agenda','agenda')+button('Manutenção','maintenance')+'</details>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
@@ -97,7 +102,7 @@ function ariSummary(date=null){
     '<div aria-hidden="true" style="width:min(72vw,230px);aspect-ratio:1;margin:auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient('+(!total?'#dbe1de':'#2871bb 0% '+net+'%,#e77b26 '+net+'% '+(net+u)+'%,#8062bd '+(net+u)+'% 100%')+')"><div style="width:74%;height:74%;border-radius:50%;background:#fffdf9;display:grid;place-content:center;text-align:center"><strong style="font-size:clamp(25px,7vw,43px);color:#205f9b">'+percent(remaining)+'</strong><small>Após abastecimentos</small></div></div>'+
     '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento outros <strong>'+brl(cacau+pm+pending)+' · '+percent(cacau+pm+pending)+'</strong></p>'+
     
-    (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<p>'+show(d)+' · '+brl(v)+'</p>').join('')+'</details>':'')+
+    (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<div class="history-earning"><p>'+show(d)+' · <b>'+brl(v)+'</b></p>'+button('Corrigir ganhos','correct-earnings:'+esc(d))+'</div>').join('')+'</details>':'')+
     '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
 }
 
@@ -145,7 +150,7 @@ function periodPanel(){
  const last=summaryMonth===day().slice(0,7)?end:shiftDay(end,-1);
  const monday=shiftDay(last,-((new Date(last+'T12:00:00Z').getUTCDay()+6)%7));
  const goals=s.reserveGoals?.[summaryMonth]??{}, used=monthReserveMap(summaryMonth).used;
- return '<details open><summary>Metas mensais das reservas</summary><form data-form="reserve-goals">'+reserveDefs.map(([k,label])=>'<p>'+label+': '+brl(used[k])+' / '+(goals[k]>0?brl(goals[k]):'sem teto')+'</p>'+field('Meta '+label+' (R$)',k,'number',goals[k]?goals[k]/100:'','min="0" step="0.01"')).join('')+submit('Salvar metas')+'</form><small>Ao atingir o teto mensal, novas reservas dessa categoria ficam zeradas. Alterações recalculam o mês.</small></details><details><summary>Consumo médio estimado</summary><p>'+esc(consumptionWindow(last,7))+'</p><p>'+esc(consumptionWindow(last,30))+'</p><small>Quilômetros registrados / litros abastecidos; não é medição tanque a tanque.</small></details>'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<details><summary>Fechamento '+label.toLowerCase()+'</summary><pre>'+esc(periodReport(start,end).join('\n'))+'</pre>'+button('Copiar para ChatGPT','period-copy:'+start+':'+end)+button('WhatsApp','period-share:'+start+':'+end)+'</details>').join('');
+ return '<details open><summary>Metas mensais das reservas</summary><form data-form="reserve-goals">'+reserveDefs.map(([k,label])=>'<p>'+label+': '+brl(used[k])+' / '+(goals[k]>0?brl(goals[k]):'sem teto')+'</p>'+optionalMoney('Meta '+label,k,goals[k]??null)).join('')+submit('Salvar metas')+'</form><small>Ao atingir o teto mensal, novas reservas dessa categoria ficam zeradas. Alterações recalculam o mês.</small></details><details><summary>Consumo médio estimado</summary><p>'+esc(consumptionWindow(last,7))+'</p><p>'+esc(consumptionWindow(last,30))+'</p><small>Quilômetros registrados / litros abastecidos; não é medição tanque a tanque.</small></details>'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<details><summary>Fechamento '+label.toLowerCase()+'</summary><pre>'+esc(periodReport(start,end).join('\n'))+'</pre>'+button('Copiar para ChatGPT','period-copy:'+start+':'+end)+button('WhatsApp','period-share:'+start+':'+end)+'</details>').join('');
 }
 function rateioData(date){
  const t=allTrips().find(x=>x.date===date);
@@ -181,7 +186,7 @@ function financeExport(){
 function dailyPanel(){
  const t=selected();if(!t)return '';
  const lines=rateioData(target), net=lines.find(x=>x.startsWith('Lucro disponível:'))??'';
- return '<section class="card" style="padding:18px;border-radius:20px"><small>JORNADA · '+show(target)+'</small><h2>'+brl(t.digital+t.cash)+'</h2><p>Faturamento bruto</p><p><strong>'+esc(net)+'</strong></p><pre id="rateio-text" style="white-space:pre-wrap;font-size:14px;line-height:1.65">'+esc(lines.join('\n'))+'</pre></section><div class="actions">'+button('Enviar WhatsApp','rateio-share','primary')+button('Copiar para controle financeiro','copy','primary')+'</div>'+reserveOptions(t)+'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>';
+ return '<section class="card" style="padding:18px;border-radius:20px"><small>JORNADA · '+show(target)+'</small><h2>'+brl(t.digital+t.cash)+'</h2><p>Faturamento bruto</p><p><strong>'+esc(net)+'</strong></p><pre id="rateio-text" style="white-space:pre-wrap;font-size:14px;line-height:1.65">'+esc(lines.join('\n'))+'</pre></section><div class="actions">'+button('Enviar WhatsApp','rateio-share','primary')+button('Copiar para controle financeiro','copy','primary')+'</div>'+'<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(target))+'</div>'+(readOnlyAfterClose?'':reserveOptions(t))+'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>';
 }
 function rateioScreen(){
  const dates=[...new Set([...allTrips().map(t=>t.date),...(s.archive??[]).map(t=>t.date)])].sort().reverse();
@@ -195,10 +200,16 @@ function screen(){
     case 'rateio':return rateioScreen();
     case 'start':case 'resume':
       return wrap(mode==='start'?'Iniciar jornada':'Jornada em andamento','<form data-form="'+mode+'">'+dateField()+kmField()+(mode==='resume'?field('Hodômetro inicial, se conhecido','initial','text','','inputmode="numeric"'):'')+photo()+submit()+'</form>');
+    case 'correct-earnings': {
+      const t=selected(), archived=(s.archive??[]).find(t=>t.date===target);
+      if(!t&&!archived)return wrap('Corrigir ganhos','<p>Registro não encontrado.</p>');
+      return wrap('Corrigir ganhos · '+show(target),'<p>Substitua os valores anteriores pelos corretos. Os hodômetros, deslocamentos e abastecimentos permanecem como registrados.</p><form data-form="correct-earnings">'+(t?moneyField('Uber + 99 sem espécie','digital',t.digital)+moneyField('Dinheiro recebido em espécie','cash',t.cash):moneyField('Ganhos totais do dia','amount',archived.amount)) +submit('Salvar correção')+'</form>');
+    }
     case 'earn':case 'close':
+      if(!s.active)return wrap('Ganhos','<p>Nenhuma jornada em andamento. Use o histórico para corrigir ganhos já registrados.</p>');
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor','amount')+'<details><summary>Consumo do Grand Siena (opcional)</summary>'+field('Litros abastecidos','liters','number','','min="0.01" step="0.001"')+field('Preço por litro (R$)','literPrice','number','','min="0.01" step="0.001"')+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label></details><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor do abastecimento','amount')+'<details><summary>Consumo do Grand Siena (opcional)</summary>'+field('Litros abastecidos','liters','number','','min="0.01" step="0.001"')+field('Preço por litro (R$)','literPrice','number','','min="0.01" step="0.001"')+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label></details><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
       '<label>Finalidade<select name="category">'+['Uber/99','Outros'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
@@ -261,8 +272,8 @@ async function lookup(broad=false){
     result.innerHTML=candidates.length?candidates.map((row,i)=>button(esc(row.label)+' · '+esc(row.source),'pick:'+i)).join(''):'Nenhum resultado. Tente bairro, CEP ou ponto próximo.';
   }catch(error){if(request===lookupNumber&&result.isConnected)result.textContent=error.message;}
 }
-async function persist(next,after='home'){
-  next={...next,history:next.history.map(t=>{const p=automaticParts(t);return p?{...t,allocation:p}:t;})};
+async function persist(next,after='home',recalculate=true){
+  if(recalculate)next={...next,history:next.history.map(t=>{const p=automaticParts(t);return p?{...t,allocation:p}:t;})};
   const fresh=await api.token();
   if(!fresh)throw Error('Entre novamente para salvar.');
   version=await api.saveState(fresh,version,next);
@@ -274,6 +285,15 @@ async function refresh(){
   const loaded=await api.loadState(fresh);
   version=loaded.version;s={...empty(),...loaded.data};access=fresh;render();
 }
+root.addEventListener('focusin',e=>{
+  if(e.target.matches('input[data-money]'))e.target.select();
+});
+root.addEventListener('focusout',e=>{
+  const input=e.target;
+  if(!input.matches('input[data-money]'))return;
+  if(!input.value.trim()){if(input.required)input.value=moneyText(0);return;}
+  try{input.value=moneyText(cents(input.value));}catch{/* Keep invalid text visible for the submit error. */}
+});
 root.addEventListener('input',e=>{
   if(e.target.id==='rateio-percent'){document.querySelector('#rateio-text').textContent=rateioData(target).join('\n');return;}
   if(e.target.name==='street'){
@@ -298,8 +318,8 @@ root.addEventListener('change',async e=>{
     const text=(await new window.TextDetector().detect(bitmap)).map(x=>x.rawValue).join(' ');
     const amount=text.match(/R\$\s*(\d{1,6}[,.]\d{2})/i)?.[1], km=text.match(/\b(\d{4,7})\s*km\b/i)?.[1];
     if(km&&form.elements.km)form.elements.km.value=km;
-    if(amount&&form.dataset.form==='fuel'&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=amount;
-    else if(amount&&form.elements.digital&&/ganho|uber|99/i.test(text))form.elements.digital.value=amount;
+    if(amount&&form.dataset.form==='fuel'&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=moneyText(cents(amount));
+    else if(amount&&form.elements.digital&&/ganho|uber|99/i.test(text))form.elements.digital.value=moneyText(cents(amount));
     status.textContent=km||amount?'Confira os valores sugeridos antes de salvar.':'Não foi possível identificar os campos. Preencha manualmente.';
   }catch{status.textContent='Não foi possível ler a imagem. Preencha manualmente.';}finally{bitmap?.close();}
 });
@@ -307,7 +327,7 @@ root.addEventListener('click',async e=>{
   const el=e.target.closest('[data-action]');if(!el||busy)return;
   const [action,arg]=el.dataset.action.split(':');
   try{
-    if(action==='logout'){await api.logout();access=null;s=empty();go('home');return;}
+    if(action==='logout'){await api.logout();access=null;s=empty();readOnlyAfterClose=false;pendingScreen=null;go('home');return;}
     if(action==='restore-test'){
       if(!confirm('Remover os R$ 20 de teste e reabrir a jornada de 23/12, preservando o KM inicial registrado?'))return;
       busy=true;
@@ -349,7 +369,7 @@ root.addEventListener('click',async e=>{
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
     if(action==='rateio-copy'){await navigator.clipboard.writeText(rateioData(target).join('\n'));setNotice('Resumo copiado.');return;}
     if(action==='rateio-share'){window.open('https://wa.me/?text='+encodeURIComponent(rateioData(target).join('\n')),'_blank','noopener,noreferrer');return;}
-    if(action==='report'||action==='allocate'){target=arg;go(action);return;}
+    if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
     if(action==='map'){target=arg??todayTrip()?.date??null;segment='pickup';picked=null;go('map');return;}
     if(action==='first'||action==='last'||action==='pickup'){segment=action;picked=null;go('map');return;}
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
@@ -380,13 +400,26 @@ root.addEventListener('submit',async e=>{
   if(busy)return;
   busy=true;
   const form=e.target, data=new FormData(form), f=Object.fromEntries(data);
+  const saveButton=form.querySelector('button[type=submit]'), originalLabel=saveButton?.textContent;
+  if(saveButton){saveButton.disabled=true;saveButton.textContent='Aguarde…';}
   try {
     switch(form.dataset.form){
       case 'password':await api.setPassword(f.password);setup=false;await refresh();break;
-      case 'login':await api.login(f.email,f.password);await refresh();break;
+      case 'login':{
+        await api.login(f.email,f.password);
+        readOnlyAfterClose=false;
+        await refresh();
+        if(access&&pendingScreen){const next=pendingScreen;pendingScreen=null;go(next);}
+        break;
+      }
       case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
-      case 'earn':await persist(earnings(s,f));break;
-      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');api.clearSession();setNotice('Jornada salva. Você pode copiar os relatórios; novo acesso exigirá login.');break;
+      case 'earn':await persist(earnings(s,f),'home',false);break;
+      case 'correct-earnings':{
+        const next=correctEarnings(s,target,f);
+        await persist(next,s.active?.date===target?'home':next.history.some(t=>t.date===target)?'report':'history',false);
+        break;
+      }
+      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');api.clearSession();readOnlyAfterClose=true;notice='Jornada salva. Você pode copiar o relatório; para editar, entre novamente.';render();break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         if(s.fuel.some(x=>x.date===next.fuel[0].date&&x.km===next.fuel[0].km&&x.amount===next.fuel[0].amount&&x.payer===next.fuel[0].payer)&&!window.confirm('Possível abastecimento duplicado. Salvar mesmo assim?'))break;
@@ -398,7 +431,7 @@ root.addEventListener('submit',async e=>{
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
       case 'maintenance':await persist(saveServices(s,data.getAll('items'),f.date,odometer(f.km,s.last),day()),'maintenance');break;
       case 'reserve-goals':{
- const goals={};for(const [k] of reserveDefs){const v=Number(f[k]||0);if(!Number.isFinite(v)||v<0)throw Error('Meta inválida');goals[k]=Math.round(v*100);}
+ const goals={};for(const [k] of reserveDefs){goals[k]=f[k]?cents(f[k]):0;}
  await persist({...s,reserveGoals:{...s.reserveGoals,[summaryMonth]:goals}},'history');break;
  }
  case 'optional-reserves':{
@@ -419,8 +452,9 @@ root.addEventListener('submit',async e=>{
         break;
       }
     }
-  }catch(error){setNotice(error.message);let msg=form.querySelector('[data-save-error]');if(!msg){msg=document.createElement('p');msg.dataset.saveError='true';msg.setAttribute('role','alert');msg.style.color='#b42318';form.append(msg);}msg.textContent=error.message;if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;}
+  }catch(error){setNotice(error.message);let msg=form.querySelector('[data-save-error]');if(!msg){msg=document.createElement('p');msg.dataset.saveError='true';msg.setAttribute('role','alert');msg.style.color='#b42318';form.append(msg);}msg.textContent=error.message;if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;if(saveButton){saveButton.disabled=false;saveButton.textContent=originalLabel;}}
 });
 setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
 if(!setup)refresh().catch(error=>{access=null;setNotice(error.message);render();});
+
