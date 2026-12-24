@@ -115,15 +115,21 @@ function rateioData(date){
  const valid=distance>0&&parts&&['uber','cacau','pm','outros'].every(k=>Number.isFinite(parts[k])&&parts[k]>=0)&&Object.values(parts).reduce((n,v)=>n+v,0)===distance;
  const split=valid?Object.fromEntries(['uber','cacau','pm','outros'].map(k=>[k,Math.floor(fuelTotal*parts[k]/distance)])):null;
  if(split){let rest=fuelTotal-Object.values(split).reduce((n,v)=>n+v,0);for(const k of ['uber','cacau','pm','outros'].sort((a,b)=>(fuelTotal*parts[b]/distance-split[b])-(fuelTotal*parts[a]/distance-split[a]))){if(rest>0){split[k]++;rest--;}}}
- const net=total-(split?split.uber:fuelTotal)-costs-reserve;
+ const optional=t?.optionalReserves??{}, college=optional.college??0, vehicle=optional.vehicle??0;
+ const net=total-(split?split.uber:fuelTotal)-costs-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'Abastecimento Uber: '+brl(uber)+' · '+pct(uber),'Abastecimento Cacau: '+brl(cacau)+' · '+pct(cacau),'Outros abastecimentos: '+brl(other)+' · '+pct(other),...(split?['RATEIO DO ABASTECIMENTO POR KM (estimativa)','Uber/99: '+brl(split.uber)+' · '+(100*parts.uber/distance).toFixed(1)+'% dos KM','Cacau: '+brl(split.cacau)+' · '+(100*parts.cacau/distance).toFixed(1)+'% dos KM','PM: '+brl(split.pm)+' · '+(100*parts.pm/distance).toFixed(1)+'% dos KM','Outros: '+brl(split.outros)+' · '+(100*parts.outros/distance).toFixed(1)+'% dos KM']:['Rateio de combustível pendente: salve o rateio KM da jornada.']),'Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimentos registrados e reserva.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento Uber: '+brl(uber)+' · '+pct(uber),'Abastecimento Cacau: '+brl(cacau)+' · '+pct(cacau),'Outros abastecimentos: '+brl(other)+' · '+pct(other),...(split?['RATEIO DO ABASTECIMENTO POR KM (estimativa)','Uber/99: '+brl(split.uber)+' · '+(100*parts.uber/distance).toFixed(1)+'% dos KM','Cacau: '+brl(split.cacau)+' · '+(100*parts.cacau/distance).toFixed(1)+'% dos KM','PM: '+brl(split.pm)+' · '+(100*parts.pm/distance).toFixed(1)+'% dos KM','Outros: '+brl(split.outros)+' · '+(100*parts.outros/distance).toFixed(1)+'% dos KM']:['Rateio de combustível pendente: salve o rateio KM da jornada.']),'Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimentos registrados e reserva.'];
+}
+function reserveOptions(t){
+ if(!t)return '';
+ const r=t.optionalReserves??{};
+ return '<details><summary>Reservas opcionais · faculdade e veículo</summary><form data-form="optional-reserves">'+optionalMoney('Reserva faculdade (R$)','college',r.college||null)+optionalMoney('Reserva financiamento veículo (R$)','vehicle',r.vehicle||null)+'<small>Deixe em branco para desativar. Valores por jornada.</small>'+submit('Salvar reservas')+'</form></details>';
 }
 function rateioScreen(){
  const dates=[...new Set([...allTrips().map(t=>t.date),...(s.archive??[]).map(t=>t.date)])].sort().reverse();
  if(!dates.length)return wrap('Rateio automático','<p>Nenhuma jornada registrada.</p>');
  if(!dates.includes(target))target=dates[0];
- return wrap('Rateio automático','<label>Jornada<select name="rateioDate">'+dates.map(d=>'<option value="'+esc(d)+'" '+(d===target?'selected':'')+'>'+show(d)+'</option>').join('')+'</select></label><label>Reserva de manutenção (%)<input id="rateio-percent" type="number" min="0" max="100" step="1" value="10"></label><pre id="rateio-text">'+esc(rateioData(target).join('\n'))+'</pre>'+button('Copiar resumo para Ari','rateio-copy','primary')+button('Compartilhar WhatsApp','rateio-share'));
+ return wrap('Rateio automático','<label>Jornada<select name="rateioDate">'+dates.map(d=>'<option value="'+esc(d)+'" '+(d===target?'selected':'')+'>'+show(d)+'</option>').join('')+'</select></label><label>Reserva de manutenção (%)<input id="rateio-percent" type="number" min="0" max="100" step="1" value="10"></label><pre id="rateio-text">'+esc(rateioData(target).join('\n'))+'</pre>'+button('Copiar resumo para Ari','rateio-copy','primary')+button('Compartilhar WhatsApp','rateio-share')+reserveOptions(selected()));
 }
 
 function screen(){
@@ -152,7 +158,7 @@ function screen(){
     case 'report':
       return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report({...selected(),allocation:automaticParts(selected())??selected().allocation},s.fuel))+'</pre>'+button('Rateio automático','rateio:'+esc(target),'primary')+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
     case 'allocate':
-      return wrap('Rateio em quilômetros','<p>Rateio calculado ao abrir. Confira as estimativas e ajuste se necessário.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0"')).join('')+submit()+'</form>');
+      return wrap('Rateio em quilômetros','<p>Rateio calculado ao abrir. Confira as estimativas e ajuste se necessário.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0"')).join('')+submit()+'</form>'+reserveOptions(selected()));
     case 'map':return mapScreen();
     case 'maintenance':return maintenanceScreen();
     default:return '';
@@ -326,7 +332,11 @@ root.addEventListener('submit',async e=>{
       }
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
       case 'maintenance':await persist(saveServices(s,data.getAll('items'),f.date,odometer(f.km,s.last),day()),'maintenance');break;
-      case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
+      case 'optional-reserves':{
+ const parse=v=>{if(!v.trim())return 0;const n=Number(v.replace(',','.'));if(!Number.isFinite(n)||n<0)throw Error('Informe um valor válido.');return Math.round(n*100);};
+ await persist(changeTrip(s,target,t=>({...t,optionalReserves:{college:parse(f.college),vehicle:parse(f.vehicle)},revision:(t.revision??0)+1})),mode);break;
+ }
+ case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
       case 'route': {
         const routeResult=form.parentElement.querySelector('#route-result');
         routeResult.textContent='Calculando…';
