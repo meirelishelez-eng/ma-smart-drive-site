@@ -89,9 +89,14 @@ function rateioData(date){
  const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
  const other=fuel.reduce((n,f)=>n+f.amount,0)-uber-cacau;
  const rate=Math.max(0,Math.min(100,Number(document.querySelector('#rateio-percent')?.value??10)||0));
- const reserve=Math.round(total*rate/100), costs=t?.otherCosts??0, net=total-uber-cacau-other-costs-reserve;
+ const reserve=Math.round(total*rate/100), costs=t?.otherCosts??0;
+ const parts=t?.allocation, distance=t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
+ const valid=distance>0&&parts&&['uber','cacau','pm','outros'].every(k=>Number.isFinite(parts[k])&&parts[k]>=0)&&Object.values(parts).reduce((n,v)=>n+v,0)===distance;
+ const split=valid?Object.fromEntries(['uber','cacau','pm','outros'].map(k=>[k,Math.floor(fuelTotal*parts[k]/distance)])):null;
+ if(split){let rest=fuelTotal-Object.values(split).reduce((n,v)=>n+v,0);for(const k of ['uber','cacau','pm','outros'].sort((a,b)=>(fuelTotal*parts[b]/distance-split[b])-(fuelTotal*parts[a]/distance-split[a]))){if(rest>0){split[k]++;rest--;}}}
+ const net=total-(split?split.uber:fuelTotal)-costs-reserve;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'Abastecimento Uber: '+brl(uber)+' · '+pct(uber),'Abastecimento Cacau: '+brl(cacau)+' · '+pct(cacau),'Outros abastecimentos: '+brl(other)+' · '+pct(other),'Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),'Lucro disponível: '+brl(net)+' · '+pct(net),'Saldo após custos registrados e reserva.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'Abastecimento Uber: '+brl(uber)+' · '+pct(uber),'Abastecimento Cacau: '+brl(cacau)+' · '+pct(cacau),'Outros abastecimentos: '+brl(other)+' · '+pct(other),...(split?['RATEIO DO ABASTECIMENTO POR KM (estimativa)','Uber/99: '+brl(split.uber)+' · '+(100*parts.uber/distance).toFixed(1)+'% dos KM','Cacau: '+brl(split.cacau)+' · '+(100*parts.cacau/distance).toFixed(1)+'% dos KM','PM: '+brl(split.pm)+' · '+(100*parts.pm/distance).toFixed(1)+'% dos KM','Outros: '+brl(split.outros)+' · '+(100*parts.outros/distance).toFixed(1)+'% dos KM']:['Rateio de combustível pendente: salve o rateio KM da jornada.']),'Outros custos: '+brl(costs),'Reserva manutenção: '+brl(reserve)+' · '+pct(reserve),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimentos registrados e reserva.'];
 }
 function rateioScreen(){
  const dates=[...new Set([...allTrips().map(t=>t.date),...(s.archive??[]).map(t=>t.date)])].sort().reverse();
