@@ -100,9 +100,10 @@ function render(){
     (api.configured()?'<form data-form="login">'+field('E-mail','email','email','meirelishelez@gmail.com','required readonly autocomplete="username"')+field('Senha','password','password','','required autocomplete="current-password"')+submit('Entrar')+'</form>':'<p>A configuração do acesso está pendente.</p>')+'</section>';
     return;
   }
+  if(shareDraft){root.innerHTML=header+'<p id="notice" role="status">'+esc(notice)+'</p>'+shareDraftPanel();return;}
   const navigation='<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Painel','home',mode==='home'?'nav-active':'')+button('Abastecer','fuel',mode==='fuel'?'nav-active':'')+button('Deslocamento','map',mode==='map'?'nav-active':'')+button('Histórico e relatórios','history',mode==='history'?'nav-active':'')+'</nav>';
   const footer='<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><details><summary>Mais opções e conta</summary><div class="actions">'+button('Agenda','agenda')+button('Manutenção','maintenance')+'</div><div class="actions">'+button('Conversa financeira','share-settings')+button('Recarregar dados','reload')+button('Sair','logout')+'</div></details></footer>';
-  const noticeBlock='<p id="notice" role="status">'+esc(notice)+'</p>'+shareDraftPanel();
+  const noticeBlock='<p id="notice" role="status">'+esc(notice)+'</p>';
   if(mode!=='home'){root.innerHTML=header+navigation+noticeBlock+screen()+footer;return;}
   const stats=t?homeStats(t):'';
   root.innerHTML=header+'<section class="greeting"><h1 id="greeting">'+greeting().replace('Ariadne','Meirelis')+'</h1><p>Ariadne · '+show(t?.date??day())+'</p></section>'+
@@ -218,7 +219,7 @@ function periodPanel(){
  const last=summaryMonth===day().slice(0,7)?end:shiftDay(end,-1);
  const monday=shiftDay(last,-((new Date(last+'T12:00:00Z').getUTCDay()+6)%7));
  const goals=s.reserveGoals?.[summaryMonth]??{}, used=monthReserveMap(summaryMonth).used;
- return '<section class="period-grid">'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<div class="period-card"><h3>Fechamento '+label.toLowerCase()+'</h3><small>'+show(start)+' a '+show(end)+'</small><div class="share-actions">'+button('ChatGPT','period-chatgpt:'+start+':'+end,'primary')+button('WhatsApp','period-share:'+start+':'+end,'whatsapp')+'</div><details><summary>Ver resumo</summary><pre>'+esc(styledReport(shortPeriod(start,end)))+'</pre></details><details><summary>Relatório completo</summary><pre>'+esc(styledReport(periodReport(start,end)))+'</pre>'+button('Copiar detalhado','period-copy:'+start+':'+end)+button('ChatGPT detalhado','period-chatgpt-complete:'+start+':'+end)+'</details></div>').join('')+'</section>'+
+ return '<section class="period-grid">'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<div class="period-card"><h3>Fechamento '+label.toLowerCase()+'</h3><small>'+show(start)+' a '+show(end)+'</small><div class="share-actions">'+button('ChatGPT','period-chatgpt:'+start+':'+end,'primary')+button('WhatsApp','period-share:'+start+':'+end,'whatsapp')+'</div><details><summary>Ver resumo</summary><pre>'+esc(styledReport(shortPeriod(start,end)))+'</pre></details><details><summary>Relatório completo</summary><pre>'+esc(styledReport(periodReport(start,end)))+'</pre>'+button('Copiar detalhado','period-copy:'+start+':'+end)+'</details></div>').join('')+'</section>'+
  '<details><summary>Metas mensais das reservas</summary><form data-form="reserve-goals">'+reserveDefs.map(([k,label])=>'<p>'+label+': '+brl(used[k])+' / '+(goals[k]>0?brl(goals[k]):'sem teto')+'</p>'+optionalMoney('Meta '+label,k,goals[k]??null)).join('')+submit('Salvar metas')+'</form><small>Ao atingir o teto mensal, novas reservas dessa categoria ficam zeradas. Alterações recalculam o mês.</small></details>'+
  '<details><summary>Consumo médio estimado</summary><p>'+esc(consumptionWindow(last,7))+'</p><p>'+esc(consumptionWindow(last,30))+'</p><small>Quilômetros registrados / litros abastecidos; não é medição tanque a tanque.</small></details>';
 
@@ -364,24 +365,31 @@ function periodFinanceExport(start,end){
  ...fuel.map((f,i)=>'Comprovante '+(f.id??'legado '+(f.period??f.date??'')+' #'+(i+1))+' · '+brl(f.amount)+' · '+(f.category??'a confirmar')),
  'Instrução: fechamento consolidado para conferência, não lançar os totais como nova receita ou despesa. Jornadas em andamento não incluídas.'].join('\n');
 }
+function previewRows(lines){
+ return lines.map((line,i)=>{
+  const colon=line.indexOf(':'),label=i===0?'<strong>'+esc(line)+'</strong>':colon>0&&colon<48?'<strong>'+esc(line.slice(0,colon+1))+'</strong>'+esc(line.slice(colon+1)):esc(line);
+  return '<div class="preview-row'+(i===0?' preview-title':'')+'"><span class="preview-icon" aria-hidden="true">'+reportIcon(line)+'</span><span>'+label+'</span></div>';
+ }).join('');
+}
 function shareDraftPanel(){
  if(!shareDraft)return '';
- return '<section class="panel share-draft"><p><strong>Relatório para o controle financeiro</strong></p><p>Abra sua conversa e cole o relatório. A mensagem será enviada somente quando você confirmar no ChatGPT.</p><div class="share-actions"><a class="link-button" target="_blank" rel="noopener noreferrer" href="'+esc(safeChatURL(financeChatURL()))+'">Abrir ChatGPT</a>'+button('Copiar texto','copy-draft')+'</div><details><summary>Ver texto para copiar manualmente</summary><textarea readonly rows="8" aria-label="Relatório financeiro">'+esc(shareDraft)+'</textarea></details>'+button('Fechar envio','close-draft')+'</section>';
+ const wa=shareDraft.kind==='whatsapp';
+ return '<section id="share-preview" class="panel share-preview" aria-labelledby="preview-heading"><div class="preview-top"><h1 id="preview-heading">'+(wa?'WhatsApp · resumo':'ChatGPT · financeiro')+'</h1>'+button('Voltar','close-draft')+'</div>'+
+ '<div class="share-actions">'+button('Copiar relatório','copy-draft','primary')+button(wa?'Enviar pelo WhatsApp':'Abrir conversa','open-draft',wa?'whatsapp':'')+'</div>'+
+ (!wa?'<small>Copie o relatório e cole na conversa do Projeto Liberdade 360.</small>':'')+
+ '<div class="preview-report '+(wa?'preview-wa':'preview-finance')+'" aria-label="Relatório">'+previewRows(shareDraft.lines)+'</div>'+
+ '<details class="manual-copy"><summary>Selecionar texto manualmente</summary><textarea readonly rows="'+(wa?8:12)+'" aria-label="Texto do relatório para copiar">'+esc(shareDraft.copy)+'</textarea></details></section>';
 }
-async function shareToChat(text){
- shareDraft=text;
- try{await navigator.clipboard.writeText(text);notice='Relatório copiado. Cole na conversa financeira do ChatGPT.';}catch{notice='Não foi possível copiar automaticamente. Use o texto do relatório abaixo.';}
- render();
- window.open(safeChatURL(financeChatURL()),'_blank','noopener,noreferrer');
+function showShareReport(kind,lines){
+ shareDraft={kind,lines,copy:styledReport(lines,kind==='whatsapp')};
+ notice='';render();document.querySelector('#share-preview')?.scrollIntoView({block:'start'});
 }
-function shareWhatsApp(lines){
- window.open('https://wa.me/?text='+encodeURIComponent(styledReport(lines,true)),'_blank','noopener,noreferrer');
- setNotice('Mensagem preparada. Escolha o contato e envie no WhatsApp.');
-}
+function shareToChat(lines){showShareReport('chatgpt',lines);}
+function shareWhatsApp(lines){showShareReport('whatsapp',lines);}
 function dailyPanel(){
  const t=selected(),legacy=(s.archive??[]).find(x=>x.date===target);if(!t&&!legacy)return '';
  const lines=reportDate(target);
- return '<section class="card report-hero"><pre style="font:inherit;line-height:1.6">'+esc(styledReport(shortDay(target)))+'</pre></section>'+shareButtons(target)+'<details class="report-detail"><summary>Relatório completo</summary><pre id="rateio-text">'+esc(styledReport(lines))+'</pre>'+button('Copiar detalhado','copy')+button('ChatGPT detalhado','chatgpt-complete:'+esc(target))+'</details>'+
+ return '<section class="card report-hero"><pre style="font:inherit;line-height:1.6">'+esc(styledReport(shortDay(target)))+'</pre></section>'+shareButtons(target)+'<details class="report-detail"><summary>Relatório completo</summary><pre id="rateio-text">'+esc(styledReport(lines))+'</pre>'+button('Copiar detalhado','copy')+'</details>'+
  '<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(target))+'</div>'+(readOnlyAfterClose?'':reserveOptions(t))+(t?'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>':'')+
  (periodFuel(target).length?'<details><summary>Abastecimentos vinculados</summary>'+periodFuel(target).map(fuelHistoryRow).join('')+'</details>':'');
 }
@@ -395,7 +403,7 @@ function rateioScreen(){
 function screen(){
   switch(mode){
     case 'rateio':return rateioScreen();
-    case 'share-settings':return wrap('Conversa financeira','<p>Cole o link da sua conversa do Projeto Liberdade 360. O botão copiará o relatório e abrirá essa conversa, sem enviar mensagens automaticamente.</p><form data-form="share-settings">'+field('Link do ChatGPT (opcional)','chatURL','url',financeChatURL(),'placeholder="https://chatgpt.com/c/..."')+submit('Salvar link')+'</form><small>O endereço fica somente neste navegador. Sem um link específico, abrimos a página inicial do ChatGPT.</small>');
+    case 'share-settings':return wrap('Conversa financeira','<p>Cole o link da sua conversa do Projeto Liberdade 360. O relatório financeiro abrirá primeiro no Drive 360. Após copiar o texto, use Abrir conversa para acessar este endereço, sem envio automático.</p><form data-form="share-settings">'+field('Link do ChatGPT (opcional)','chatURL','url',financeChatURL(),'placeholder="https://chatgpt.com/c/..."')+submit('Salvar link')+'</form><small>O endereço fica somente neste navegador. Sem um link específico, abrimos a página inicial do ChatGPT.</small>');
     case 'start':case 'resume':
       return wrap(mode==='start'?'Iniciar jornada':'Jornada em andamento','<form data-form="'+mode+'">'+dateField()+kmField()+(mode==='resume'?field('Hodômetro inicial, se conhecido','initial','text','','inputmode="numeric"'):'')+photo()+submit()+'</form>');
     case 'correct-earnings': {
@@ -572,9 +580,19 @@ root.addEventListener('click',async e=>{
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
     if(action==='rateio-copy'){await navigator.clipboard.writeText(styledReport(reportDate(arg??target)));setNotice('Resumo copiado.');return;}
     if(action==='rateio-share'){shareWhatsApp(shortDay(arg??target));return;}
-    if(action==='chatgpt-share'){await shareToChat(styledReport(shortDay(arg??target,true)));return;}
-    if(action==='chatgpt-complete'){await shareToChat(styledReport(financeExport(arg??target).split('\n')));return;}
-    if(action==='copy-draft'){await navigator.clipboard.writeText(shareDraft??'');setNotice('Relatório copiado.');return;}
+    if(action==='chatgpt-share'||action==='chatgpt-complete'){shareToChat(financeExport(arg??target).split('\n'));return;}
+    if(action==='copy-draft'){
+      if(!shareDraft)return;
+      try{await navigator.clipboard.writeText(shareDraft.copy);setNotice('Relatório copiado.');}
+      catch{const details=document.querySelector('.manual-copy');if(details){details.open=true;details.querySelector('textarea')?.select();}setNotice('Selecione e copie o texto manualmente.');}
+      return;
+    }
+    if(action==='open-draft'){
+      if(!shareDraft)return;
+      if(shareDraft.kind==='whatsapp')window.open('https://wa.me/?text='+encodeURIComponent(shareDraft.copy),'_blank','noopener,noreferrer');
+      else window.open(safeChatURL(financeChatURL()),'_blank','noopener,noreferrer');
+      return;
+    }
     if(action==='close-draft'){shareDraft=null;notice='';render();return;}
     if(action==='correct-fuel'){
       const entry=fuelRecord(s,arg);if(!entry)throw Error('Abastecimento não encontrado.');
@@ -596,8 +614,7 @@ root.addEventListener('click',async e=>{
     }
     if(['period-copy','period-share','period-chatgpt','period-chatgpt-complete'].includes(action)){
       if(action==='period-share')shareWhatsApp(shortPeriod(arg,arg2));
-      else if(action==='period-chatgpt')await shareToChat(styledReport(shortPeriod(arg,arg2,true)));
-      else if(action==='period-chatgpt-complete')await shareToChat(styledReport(periodFinanceExport(arg,arg2).split('\n')));
+      else if(action==='period-chatgpt'||action==='period-chatgpt-complete')shareToChat(periodFinanceExport(arg,arg2).split('\n'));
       else {await navigator.clipboard.writeText(periodFinanceExport(arg,arg2));setNotice('Fechamento copiado.');}
       return;
     }
@@ -676,4 +693,5 @@ root.addEventListener('submit',async e=>{
 setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
 if(!setup)refresh().catch(error=>{access=null;setNotice(error.message);render();});
+
 
