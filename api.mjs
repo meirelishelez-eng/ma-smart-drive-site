@@ -1,6 +1,7 @@
 import {config} from './config.mjs';
 const storageKey='ma-smart-drive-session';
 export const configured=()=>Boolean(config.url&&config.key);
+export const hasSession=()=>Boolean(readSession()?.access_token);
 function readSession(){try{return JSON.parse(localStorage.getItem(storageKey)??sessionStorage.getItem(storageKey));}catch{return null;}}
 export function clearSession(){localStorage.removeItem(storageKey);sessionStorage.removeItem(storageKey);sessionStorage.removeItem(storageKey+'-setup');}
 async function request(path,{method='GET',body,token}={}){
@@ -9,7 +10,10 @@ async function request(path,{method='GET',body,token}={}){
   const text=await response.text();
   let result;
   try{result=text?JSON.parse(text):null;}catch{throw Error('Serviço temporariamente indisponível.');}
-  if(!response.ok)throw Error(response.status===401?'Confira seu login.':response.status===403?'Acesso não autorizado.':response.status===422&&typeof result?.error==='string'?result.error:'O serviço não concluiu a solicitação.');
+  if(!response.ok){
+    const message=response.status===401?'Confira seu login.':response.status===403?'Acesso não autorizado.':response.status===409?'O painel foi alterado em outro dispositivo. Recarregue e confira antes de gravar.':response.status===429?'Muitas solicitações. Aguarde e tente novamente.':response.status>=500?'Serviço temporariamente indisponível. Tente novamente.':response.status===422&&typeof result?.error==='string'?result.error:'O serviço não concluiu a solicitação.';
+    const error=Error(message);error.status=response.status;throw error;
+  }
   return result;
 }
 const ownerEmail='meirelishelez@gmail.com';
@@ -21,9 +25,12 @@ function keep(session){localStorage.setItem(storageKey,JSON.stringify(session));
 export async function token(){
   const session=readSession();
   if(!session?.access_token)return null;
-  if((session.expires_at??0)*1000>Date.now()+30000){await verifyOwner(session.access_token);return session.access_token;}
+  if((session.expires_at??0)*1000>Date.now()+30000){
+    try{await verifyOwner(session.access_token);return session.access_token;}
+    catch(error){if(error.status===403){clearSession();return null;}if(error.status!==401)throw error;}
+  }
   try{const fresh=await request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:session.refresh_token}});await verifyOwner(fresh.access_token);return keep(fresh);}
-  catch{clearSession();return null;}
+  catch(error){if([400,401,403].includes(error.status)){clearSession();return null;}throw error;}
 }
 export async function login(email,password){if(email.trim().toLowerCase()!==ownerEmail)throw Error('Acesso exclusivo do administrador.');const fresh=await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email:email.trim(),password}});await verifyOwner(fresh.access_token);return keep(fresh);}
 export function acceptInvitation(url = window.location) {
@@ -52,7 +59,7 @@ export async function loadState(access){
 }
 export async function saveState(access,version,data){
   const rows=await request('/rest/v1/rpc/smart_drive_save',{method:'POST',token:access,body:{expected_version:version,next_data:data}});
-  if(!rows?.length)throw Error('O painel foi alterado em outro dispositivo. Recarregue e confira antes de gravar.');
+  if(!rows?.length||rows[0]?.version==null||!Number.isSafeInteger(Number(rows[0].version)))throw Error('O painel foi alterado em outro dispositivo. Recarregue e confira antes de gravar.');
   return rows[0].version;
 }
 export async function maps(action,body){
@@ -62,3 +69,4 @@ export async function maps(action,body){
   if(result?.error)throw Error(result.error);
   return result;
 }
+
