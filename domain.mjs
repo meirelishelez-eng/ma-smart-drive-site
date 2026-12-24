@@ -106,6 +106,42 @@ export function refuel(s,f,id,today=day()) {
   const last=Math.max(km,s.last??km);
   return {...s,last,other:s.other+(!s.active&&s.last!==null?last-s.last:0),history:s.history.map(t=>t.date===journeyDate?{...t,revision:t.revision+1}:t),fuel:[{id,date:f.date,km,amount,journeyDate,payer:f.payer,method:f.method},...s.fuel]};
 }
+export function fuelRecord(s,key) {
+  const match=/^(fuel|archiveFuel)-(\d+)$/.exec(String(key??''));
+  if(!match)return null;
+  const list=match[1],index=Number(match[2]),record=s[list]?.[index];
+  return record?{list,index,record}:null;
+}
+export function editedFuelDetails(previous,fields,amount){
+  const oldPrice=Number(previous?.literPrice)||null;
+  const typedPrice=fields.literPrice?Number(String(fields.literPrice).replace(',','.')):null;
+  const typedLiters=fields.liters?Number(String(fields.liters).replace(',','.')):null;
+  if(typedLiters>0&&oldPrice!==null&&typedPrice===Number(oldPrice.toFixed(3))&&(amount!==previous.amount||typedLiters!==Number(Number(previous.liters??0).toFixed(3))))
+    return fuelDetails({...fields,literPrice:''},amount);
+  return fuelDetails(fields,amount);
+}
+export function correctFuel(s,key,f,expected,today=day()){
+  const entry=fuelRecord(s,key);
+  if(!entry||JSON.stringify(entry.record)!==expected)throw Error('O abastecimento mudou. Abra a correção novamente no histórico.');
+  const {list,index,record}=entry;
+  const amount=cents(f.amount);
+  if(!amount)throw Error('Informe um valor positivo.');
+  const details=editedFuelDetails(record,f,amount);
+  let updated={...record,amount,...details};
+  if(list==='fuel'){
+    checkDay(f.date,today,[s.startDate??cutoff,record.date].sort()[0]);
+    const km=odometer(f.km,null,false),journeyDate=f.journeyDate||null;
+    if(journeyDate&&journeyDate!==record.journeyDate&&journeyDate!==s.active?.date&&!s.history.some(t=>t.date===journeyDate))throw Error('Jornada inexistente.');
+    if(s.fuel.some((x,i)=>i!==index&&x.date===f.date&&x.km===km&&x.amount===amount))throw Error('Já existe outro abastecimento com a mesma data, KM e valor.');
+    updated={...updated,date:f.date,km,journeyDate,payer:f.payer,method:f.method,category:f.category,fuelType:f.fuelType};
+  }else if(f.category!==undefined){updated.category=f.category;}
+  const rows=s[list].map((row,i)=>i===index?updated:row);
+  const dates=new Set([record.journeyDate??record.date,updated.journeyDate??updated.date].filter(Boolean));
+  const revise=t=>dates.has(t.date)?{...t,revision:(t.revision??0)+1}:t;
+  const last=list==='fuel'?Math.max(s.last??0,updated.km):s.last;
+  const other=s.other+(!s.active&&s.last!=null?Math.max(0,last-s.last):0);
+  return {...s,[list]:rows,last,other,active:s.active?revise(s.active):null,history:s.history.map(revise)};
+}
 export const statuses=['Folga','Mecânico','Férias','Não trabalhou','Planejado','Trabalhou'];
 export function schedule(s,date,status,today=day()){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<(s.startDate??cutoff)||!statuses.includes(status)||date>today&&status==='Trabalhou') throw Error('Confira a situação e a data.');
