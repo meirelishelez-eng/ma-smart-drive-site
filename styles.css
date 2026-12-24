@@ -89,3 +89,20 @@ details summary{font-size:.93rem;font-weight:650;color:#304b42}
 #notice:not(:empty){background:#e5f2ea;color:#20523d;font-size:.88rem;padding:10px;margin:10px 0}
 @media(min-width:620px){.period-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.monthly-summary .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:390px){.history-earning{align-items:flex-start}.history-earning .row-actions{max-width:125px}.history-earning .row-actions button{width:100%}.shortcuts button{font-size:.75rem}}
+
+
+/* Preview before sharing: readable, selectable, and separate from the dashboard. */
+.share-preview{scroll-margin-top:12px;gap:14px;padding:clamp(14px,4vw,22px)}
+.preview-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.preview-top h1{font-size:clamp(19px,5vw,28px);letter-spacing:-.04em}
+.preview-top button{flex:none;min-width:70px}
+.share-preview small{color:#52665e;font-size:.83rem;line-height:1.4}
+.preview-report{display:grid;gap:0;border:1px solid var(--line);border-radius:13px;background:#f8faf9;padding:8px 14px;user-select:text}
+.preview-wa{background:#f0f8f2;border-color:#c9e5d2}
+.preview-row{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;font-size:.93rem;line-height:1.5;padding:10px 0;border-bottom:1px solid #dce9e1;overflow-wrap:anywhere}
+.preview-row:last-child{border:0}
+.preview-title{font-size:1rem;color:#07574e;padding:11px 0 14px}
+.preview-finance .preview-row{padding:8px 0;font-size:.88rem}
+.preview-finance .preview-title{font-size:.96rem}
+.preview-icon{font-size:1rem;text-align:center;line-height:1.5}
+.manual-copy textarea{width:100%;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:.83rem;line-height:1.5}
