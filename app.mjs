@@ -1,5 +1,5 @@
 import * as api from './api.mjs?v=session-20261224-v15';
-import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,fuelDetails,fuelConsumption,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=litros-20261224-v17';
+import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,fuelDetails,fuelConsumption,fuelRecord,correctFuel,editedFuelDetails,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=corrigir-abastecimento-20261224-v18';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
 const root = document.querySelector('#app');
@@ -16,26 +16,46 @@ const moneyField=(title,name,value=0,required=true)=>'<label>'+title+'<span clas
 const optionalMoney=(label,name,value)=>moneyField(label,name,value??null,false);
 const decimalText=(value,places=3)=>Number(value).toLocaleString('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:places});
 const fuelPriceText=value=>Number(value).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3});
-const fuelPriceField=()=>'<label>Preço por litro (opcional)<span class="money-input"><span aria-hidden="true">R$</span><input name="literPrice" inputmode="decimal" type="text" autocomplete="off" placeholder="5,999"></span></label>';
+const fuelPriceField=(value)=>'<label>Preço por litro (opcional)<span class="money-input"><span aria-hidden="true">R$</span><input name="literPrice" inputmode="decimal" type="text" autocomplete="off" placeholder="5,999" value="'+esc(value>0?fuelPriceText(value):'')+'"></span></label>';
+function fuelEditKey(f){
+  const i=s.fuel.indexOf(f);if(i>=0)return 'fuel-'+i;
+  const j=(s.archiveFuel??[]).indexOf(f);return j>=0?'archiveFuel-'+j:null;
+}
+function fuelEditButton(f){const key=fuelEditKey(f);return key?button('Corrigir abastecimento','correct-fuel:'+key):'';}
+function fuelHistoryRow(f){return '<div class="history-earning"><div><p>'+esc(f.period??show(f.date))+' · <b>'+brl(f.amount)+'</b>'+fuelHistoryInfo(f)+'</p><small>'+[f.category,f.method,f.payer].filter(Boolean).map(esc).join(' · ')+'</small></div>'+fuelEditButton(f)+'</div>';}
+const selectField=(label,name,values,current)=>'<label>'+label+'<select name="'+name+'">'+[...new Set([...(current!==undefined&&current!==null?[current]:[]),...values])].map(v=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
+function fuelForm(previous=null,archive=false){
+  const editing=previous!==null, f=previous??{}, form=editing?'correct-fuel':'fuel';
+  const currentJourney=editing?(f.journeyDate??''):(s.active?.date??'');
+  const trips=[...new Set([...(s.active?[s.active.date]:[]),...s.history.map(t=>t.date),...(currentJourney?[currentJourney]:[])])];
+  return '<form data-form="'+form+'">'+(archive?'<p>Registro antigo: '+esc(f.period??show(f.date))+'. A data e a quilometragem original permanecem como registradas.</p>':field('Data','date','date',f.date??day(),'required')+kmField(editing?'KM deste abastecimento (completo)':'KM real no painel (confirme ou corrija)',f.km??s.last??''))+
+    moneyField('Valor do abastecimento','amount',f.amount??0)+field('Quantidade abastecida (litros)','liters','text',f.liters>0?decimalText(f.liters):'','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField(f.literPrice)+
+    (archive?'':selectField('Combustível','fuelType',['Não informado','Etanol','Gasolina'],f.fuelType??'Não informado'))+
+    '<p data-fuel-preview aria-live="polite">'+(editing?'Confira os dados. Deixe o preço em branco para calculá-lo pelos litros.':'Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.')+'</p><small>Consumo em km/L é estimado entre abastecimentos. Abastecimentos parciais podem distorcer a média.</small>'+
+    (archive?selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Outros'):'<p>Último KM real: '+kmText(s.last)+(editing?' · A correção não reduz o hodômetro geral nem altera o KM inicial ou final da jornada.':' · Confira no painel antes de salvar.')+'</p><label>Jornada<select name="journeyDate"><option value="" '+(!currentJourney?'selected':'')+'>Avulso</option>'+trips.map(d=>'<option value="'+esc(d)+'" '+(d===currentJourney?'selected':'')+'>'+show(d)+(d===s.active?.date?' · Jornada aberta':'')+'</option>').join('')+'</select></label>'+
+      selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Uber/99')+selectField('Quem pagou','payer',['Ariadne','Meirelis'],f.payer??'Ariadne')+selectField('Meio de pagamento','method',['Pix','Dinheiro','Débito','Crédito'],f.method??'Pix')+photo())+
+    submit(editing?'Salvar correção':'Salvar')+'</form>';
+}
 const fuelHistoryInfo=f=>{const c=fuelConsumption(f,s.fuel);return (f.liters>0?' · '+decimalText(f.liters)+' L':'')+(f.literPrice>0?' · R$ '+fuelPriceText(f.literPrice)+'/L':'')+(c?' · '+decimalText(c.kmPerLiter,2)+' km/L estimados':'');};
 function fuelDashboard(){
   const last=[...s.fuel].sort((a,b)=>b.date.localeCompare(a.date)||b.km-a.km)[0];
   if(!last)return '';
   const c=fuelConsumption(last,s.fuel);
-  return '<section class="panel"><h2>Consumo do Grand Siena</h2><p>Último abastecimento: '+show(last.date)+' · '+brl(last.amount)+(last.liters>0?' · '+decimalText(last.liters)+' L':'')+'</p><p><strong>'+(c?decimalText(c.kmPerLiter,2)+' km/L estimados':'Consumo entre abastecimentos: faltam litros ou KM anterior.')+'</strong></p>'+(c?'<small>'+decimalText(c.distance)+' km entre abastecimentos. Leituras parciais podem distorcer a média.</small>':'')+'</section>';
+  return '<section class="panel"><h2>Consumo do Grand Siena</h2><p>Último abastecimento: '+show(last.date)+' · '+brl(last.amount)+(last.liters>0?' · '+decimalText(last.liters)+' L':'')+'</p><p><strong>'+(c?decimalText(c.kmPerLiter,2)+' km/L estimados':'Consumo entre abastecimentos: faltam litros ou KM anterior.')+'</strong></p>'+(c?'<small>'+decimalText(c.distance)+' km entre abastecimentos. Leituras parciais podem distorcer a média.</small>':'')+'<div class="actions">'+fuelEditButton(last)+'</div></section>';
 }
 function updateFuelPreview(form){
   const node=form?.querySelector('[data-fuel-preview]');if(!node)return;
   try{
     const fields=Object.fromEntries(new FormData(form));
     const amount=cents(fields.amount||'0');
-    const info=fuelDetails(fields,amount);
+    const previous=form.dataset.form==='correct-fuel'?fuelRecord(s,targetFuel)?.record:null;
+    const info=previous?editedFuelDetails(previous,fields,amount):fuelDetails(fields,amount);
     let messages=[];
     if(info.liters>0)messages.push('Litros: '+decimalText(info.liters)+' L'+(!fields.liters?' (calculado)':''));
     if(info.literPrice>0)messages.push('Preço por litro: R$ '+fuelPriceText(info.literPrice)+(!fields.literPrice?' (calculado)':''));
     if(info.liters>0&&fields.km){
       try{
-        const estimate=fuelConsumption({id:null,date:fields.date,km:odometer(fields.km,s.last,true),liters:info.liters},s.fuel);
+        const estimate=fuelConsumption({id:previous?.id??null,date:fields.date,km:odometer(fields.km,previous?null:s.last,!previous),liters:info.liters},s.fuel.filter(f=>f!==previous));
         messages.push(estimate?'Consumo estimado: '+decimalText(estimate.kmPerLiter,2)+' km/L · '+decimalText(estimate.distance)+' km desde o abastecimento anterior.':'Consumo entre abastecimentos: aguardando uma leitura anterior com KM menor.');
       }catch{/* The KM may still be being typed. */}
     }
@@ -43,7 +63,7 @@ function updateFuelPreview(form){
   }catch(error){node.textContent=error.message;}
 }
 const submit=(label='Salvar')=>'<button class="primary" type="submit">'+label+'</button>';
-let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='',readOnlyAfterClose=false,pendingScreen=null;
+let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='',readOnlyAfterClose=false,pendingScreen=null,targetFuel=null,fuelSnapshot=null;
 api.acceptInvitation();
 let setup=api.passwordSetupPending();
 const todayTrip=()=>s.active??s.history.find(t=>t.date===day());
@@ -131,7 +151,7 @@ function ariSummary(date=null){
     '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento outros <strong>'+brl(cacau+pm+pending)+' · '+percent(cacau+pm+pending)+'</strong></p>'+
     
     (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<div class="history-earning"><p>'+show(d)+' · <b>'+brl(v)+'</b></p>'+button('Corrigir ganhos','correct-earnings:'+esc(d))+'</div>').join('')+'</details>':'')+
-    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+fuelHistoryInfo(f)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
+    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(fuelHistoryRow).join('')+'</details></section>';
 }
 
 function dailyMetrics(t,fuel,split,base,total){
@@ -237,10 +257,12 @@ function screen(){
       if(!s.active)return wrap('Ganhos','<p>Nenhuma jornada em andamento. Use o histórico para corrigir ganhos já registrados.</p>');
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor do abastecimento','amount')+field('Quantidade abastecida (litros)','liters','text','','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField()+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label><p data-fuel-preview aria-live="polite">Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.</p><small>Consumo em km/L é estimado entre abastecimentos. Abastecimentos parciais podem distorcer a média.</small><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
-      '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
-      '<label>Finalidade<select name="category">'+['Uber/99','Outros'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
-      '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
+      return wrap('Abastecimento',fuelForm()+(s.fuel.length?'<details open><summary>Abastecimentos registrados</summary>'+s.fuel.map(fuelHistoryRow).join('')+'</details>':''));
+    case 'correct-fuel':{
+      const entry=fuelRecord(s,targetFuel);
+      if(!entry||JSON.stringify(entry.record)!==fuelSnapshot)return wrap('Corrigir abastecimento','<p>O registro mudou. Abra novamente no histórico para continuar.</p>'+button('Histórico e relatórios','history'));
+      return wrap('Corrigir abastecimento',fuelForm(entry.record,entry.list==='archiveFuel')+button('Cancelar correção','history'));
+    }
     case 'agenda': {
       const dates=Object.entries(s.agenda).sort(([a],[b])=>a.localeCompare(b));
       const planned=dates.filter(([d,status])=>d>=day()&&status==='Planejado');
@@ -250,7 +272,7 @@ function screen(){
     }
     case 'history':
       return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+periodPanel()+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+'</div>').join('')+
-      s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+fuelHistoryInfo(f)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
+      s.fuel.map(fuelHistoryRow).join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
       return selected()?wrap('Resumo da jornada',dailyPanel()):'';
@@ -323,7 +345,7 @@ root.addEventListener('focusout',e=>{
   try{input.value=moneyText(cents(input.value));}catch{/* Keep invalid text visible for the submit error. */}
 });
 root.addEventListener('input',e=>{
-  if(e.target.form?.dataset.form==='fuel'&&['amount','liters','literPrice','km','date'].includes(e.target.name))updateFuelPreview(e.target.form);
+  if(['fuel','correct-fuel'].includes(e.target.form?.dataset.form)&&['amount','liters','literPrice','km','date'].includes(e.target.name))updateFuelPreview(e.target.form);
   if(e.target.id==='rateio-percent'){document.querySelector('#rateio-text').textContent=rateioData(target).join('\n');return;}
   if(e.target.name==='street'){
     picked=null;estimate=null;lookupNumber++;clearTimeout(lookupTimer);
@@ -347,9 +369,9 @@ root.addEventListener('change',async e=>{
     const text=(await new window.TextDetector().detect(bitmap)).map(x=>x.rawValue).join(' ');
     const amount=text.match(/R\$\s*(\d{1,6}[,.]\d{2})/i)?.[1], km=text.match(/\b(\d{4,7})\s*km\b/i)?.[1];
     if(km&&form.elements.km)form.elements.km.value=km;
-    if(amount&&form.dataset.form==='fuel'&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=moneyText(cents(amount));
+    if(amount&&['fuel','correct-fuel'].includes(form.dataset.form)&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=moneyText(cents(amount));
     else if(amount&&form.elements.digital&&/ganho|uber|99/i.test(text))form.elements.digital.value=moneyText(cents(amount));
-    if(form.dataset.form==='fuel')updateFuelPreview(form);
+    if(['fuel','correct-fuel'].includes(form.dataset.form))updateFuelPreview(form);
     status.textContent=km||amount?'Confira os valores sugeridos antes de salvar.':'Não foi possível identificar os campos. Preencha manualmente.';
   }catch{status.textContent='Não foi possível ler a imagem. Preencha manualmente.';}finally{bitmap?.close();}
 });
@@ -399,6 +421,10 @@ root.addEventListener('click',async e=>{
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
     if(action==='rateio-copy'){await navigator.clipboard.writeText(rateioData(target).join('\n'));setNotice('Resumo copiado.');return;}
     if(action==='rateio-share'){window.open('https://wa.me/?text='+encodeURIComponent(rateioData(target).join('\n')),'_blank','noopener,noreferrer');return;}
+    if(action==='correct-fuel'){
+      const entry=fuelRecord(s,arg);if(!entry)throw Error('Abastecimento não encontrado.');
+      targetFuel=arg;fuelSnapshot=JSON.stringify(entry.record);go('correct-fuel');return;
+    }
     if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
     if(action==='map'){target=arg??todayTrip()?.date??null;segment='pickup';picked=null;go('map');return;}
     if(action==='first'||action==='last'||action==='pickup'){segment=action;picked=null;go('map');return;}
@@ -450,6 +476,11 @@ root.addEventListener('submit',async e=>{
         break;
       }
       case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');api.clearSession();readOnlyAfterClose=true;notice='Jornada salva. Você pode copiar o relatório; para editar, entre novamente.';render();break;
+      case 'correct-fuel':{
+        const next=correctFuel(s,targetFuel,f,fuelSnapshot);
+        await persist(next,'history',false);targetFuel=null;fuelSnapshot=null;
+        break;
+      }
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         if(s.fuel.some(x=>x.date===next.fuel[0].date&&x.km===next.fuel[0].km&&x.amount===next.fuel[0].amount&&x.payer===next.fuel[0].payer)&&!window.confirm('Possível abastecimento duplicado. Salvar mesmo assim?'))break;
