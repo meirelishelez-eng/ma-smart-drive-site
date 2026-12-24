@@ -112,6 +112,41 @@ function dailyMetrics(t,fuel,split,base,total){
  }
  return lines;
 }
+const reserveDefs=[['maintenance','Manutenção',10],['college','Faculdade',10],['vehicle','Financiamento',15]];
+function periodFuel(date){return [...s.fuel,...(s.archiveFuel??[])].filter(f=>(f.journeyDate??f.date)===date);}
+function tripNumbers(t){
+ const fs=periodFuel(t.date),fuel=fs.reduce((n,f)=>n+f.amount,0),split=fuelSplit(t,fuel),uber=split?.uber??fs.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0),gross=t.digital+t.cash,cost=t.otherCosts??0;
+ return {gross,fuel,uber,cost,base:gross-uber-cost,km:Math.max(0,(t.end??t.start)-t.start)||0,hours:t.hours??0,meirelis:split?split.cacau+split.pm:0,pending:!split&&fuel>0};
+}
+function monthReserveMap(month){
+ const used={},out={};for(const [k] of reserveDefs)used[k]=0;
+ for(const t of allTrips().filter(t=>t.date.startsWith(month)).sort((a,b)=>a.date.localeCompare(b.date))){
+ const r=t.optionalReserves??{},base=Math.max(0,tripNumbers(t).base),row={};
+ for(const [k,,rate] of reserveDefs){const goal=Number(s.reserveGoals?.[month]?.[k]??0),raw=r[k+'Enabled']?Math.round(base*Number(r[k+'Rate']??rate)/100):0;row[k]=Math.max(0,Math.min(raw,goal>0?goal-used[k]:raw));used[k]+=row[k];}
+ out[t.date]=row;
+ }return {used,out};
+}
+function periodReport(start,end){
+ const ts=s.history.filter(t=>t.date>=start&&t.date<=end), dates=new Set(ts.map(t=>t.date)), archived=(s.archive??[]).filter(t=>t.date>=start&&t.date<=end&&!dates.has(t.date)), allDates=new Set([...dates,...archived.map(t=>t.date)]);
+ const fs=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return d>=start&&d<=end;});
+ const sums={gross:0,fuel:0,uber:0,cost:0,base:0,km:0,hours:0,meirelis:0,pending:0,maintenance:0,college:0,vehicle:0};
+ for(const t of ts){const n=tripNumbers(t);for(const k of Object.keys(n))sums[k]+=Number(n[k]);const r=monthReserveMap(t.date.slice(0,7)).out[t.date]??{};for(const [k] of reserveDefs)sums[k]+=r[k]??0;}
+ const reserved=reserveDefs.reduce((n,[k])=>n+sums[k],0), archivedGross=archived.reduce((n,t)=>n+(t.amount??0),0), fuelTotal=fs.reduce((n,f)=>n+f.amount,0);
+ return ['M&A DRIVE 360 · '+show(start)+' a '+show(end),'Jornadas detalhadas: '+ts.length,'Faturamento total: '+brl(sums.gross+archivedGross),'Abastecimento total: '+brl(fuelTotal),'KM registrados: '+kmText(sums.km),'Combustível Uber (jornadas detalhadas): '+brl(sums.uber),'Parcela Meirelis estimada: '+brl(sums.meirelis),'Lucro operacional detalhado: '+brl(sums.base),...reserveDefs.filter(([k])=>sums[k]>0).map(([k,label])=>'Reserva '+label+': '+brl(sums[k])),'Lucro disponível detalhado: '+brl(sums.base-reserved),...(sums.hours>0&&ts.every(t=>t.hours>0)?['Lucro/h: '+brl(Math.round(sums.base/sums.hours))]:[]),...(sums.pending?['Jornadas com rateio pendente: '+sums.pending]:[]),...(archived.length?['Histórico antigo sem detalhamento: '+brl(archivedGross)+' (fora do lucro calculado)']:[]),'Resumo gerencial: não relançar despesas já conciliadas.'];
+}
+function shiftDay(date,n){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+function consumptionWindow(end,n){
+ const start=shiftDay(end,1-n),ts=s.history.filter(t=>t.date>=start&&t.date<=end),fs=[...s.fuel,...(s.archiveFuel??[])].filter(f=>{const d=f.journeyDate??f.date;return d>=start&&d<=end;});
+ const km=ts.reduce((n,t)=>n+tripNumbers(t).km,0),liters=fs.reduce((n,f)=>n+(Number(f.liters)||0),0);
+ return n+' dias: '+(km>0&&liters>0&&fs.every(f=>Number(f.liters)>0)?(km/liters).toFixed(2).replace('.',',')+' km/l aparente ('+km+' km registrados; '+liters.toFixed(2)+' L)':'dados insuficientes');
+}
+function periodPanel(){
+ const end=summaryMonth===day().slice(0,7)?day():shiftDay(summaryMonth+'-01',32).slice(0,7)+'-01';
+ const last=summaryMonth===day().slice(0,7)?end:shiftDay(end,-1);
+ const monday=shiftDay(last,-((new Date(last+'T12:00:00Z').getUTCDay()+6)%7));
+ const goals=s.reserveGoals?.[summaryMonth]??{}, used=monthReserveMap(summaryMonth).used;
+ return '<details open><summary>Metas mensais das reservas</summary><form data-form="reserve-goals">'+reserveDefs.map(([k,label])=>'<p>'+label+': '+brl(used[k])+' / '+(goals[k]>0?brl(goals[k]):'sem teto')+'</p>'+field('Meta '+label+' (R$)',k,'number',goals[k]?goals[k]/100:'','min="0" step="0.01"')).join('')+submit('Salvar metas')+'</form><small>Ao atingir o teto mensal, novas reservas dessa categoria ficam zeradas. Alterações recalculam o mês.</small></details><details><summary>Consumo médio estimado</summary><p>'+esc(consumptionWindow(last,7))+'</p><p>'+esc(consumptionWindow(last,30))+'</p><small>Quilômetros registrados / litros abastecidos; não é medição tanque a tanque.</small></details>'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<details><summary>Fechamento '+label.toLowerCase()+'</summary><pre>'+esc(periodReport(start,end).join('\n'))+'</pre>'+button('Copiar para ChatGPT','period-copy:'+start+':'+end)+button('WhatsApp','period-share:'+start+':'+end)+'</details>').join('');
+}
 function rateioData(date){
  const t=allTrips().find(x=>x.date===date);
  const archived=(s.archive??[]).find(x=>x.date===date);
@@ -128,7 +163,7 @@ function rateioData(date){
  const liters=fuel.reduce((n,f)=>n+(Number(f.liters)||0),0), complete=fuel.length>0&&fuel.every(f=>Number(f.liters)>0);
  const optional=t?.optionalReserves??{}, base=total-(split?split.uber:uber)-costs;
  const calc=(k,rate)=>optional[k+'Enabled']?Math.round(Math.max(0,base)*Math.min(100,Math.max(0,Number(optional[k+'Rate']??rate)))/100):0;
- const reserve=calc('maintenance',10),college=calc('college',10),vehicle=calc('vehicle',15);
+ const capped=monthReserveMap(date.slice(0,7)).out[date]??{}; const reserve=capped.maintenance??0,college=capped.college??0,vehicle=capped.vehicle??0;
  const net=base-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
  return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: '+brl(Math.round(fuelTotal/distance))]:[]),...(complete&&distance>0?['Litros abastecidos: '+liters.toFixed(2).replace('.',','),'Consumo aparente Grand Siena 1.0 2020: '+(distance/liters).toFixed(2).replace('.',',')+' km/l (estimativa; não mede consumo real do tanque)']:['Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Lucro antes das reservas: '+brl(base),...dailyMetrics(t,fuel,split,base,total),...(reserve?['Reserva manutenção: '+brl(reserve)+' · '+(optional.maintenanceRate??10)+'% do lucro']:[]),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
@@ -175,7 +210,7 @@ function screen(){
       '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
     }
     case 'history':
-      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+'</div>').join('')+
+      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+periodPanel()+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+'</div>').join('')+
       s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
@@ -328,7 +363,11 @@ root.addEventListener('click',async e=>{
       if(selected().estimates?.[segment]&&!confirm('Substituir a estimativa anterior deste trecho? Não será somada duas vezes.'))return;
       busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
     }
-    if(action==='copy'){
+    if(action.startsWith('period-copy:')||action.startsWith('period-share:')){
+ const [kind,start,end]=action.split(':');const msg=periodReport(start,end).join('\n');
+ if(kind==='period-copy'){await navigator.clipboard.writeText(msg);setNotice('Fechamento copiado.');}else window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank','noopener,noreferrer');return;
+ }
+ if(action==='copy'){
       try{await navigator.clipboard.writeText(financeExport());setNotice('Relatório copiado.');}
       catch{setNotice('Selecione o texto do relatório para copiar.');}
       return;
@@ -358,7 +397,11 @@ root.addEventListener('submit',async e=>{
       }
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
       case 'maintenance':await persist(saveServices(s,data.getAll('items'),f.date,odometer(f.km,s.last),day()),'maintenance');break;
-      case 'optional-reserves':{
+      case 'reserve-goals':{
+ const goals={};for(const [k] of reserveDefs){const v=Number(f[k]||0);if(!Number.isFinite(v)||v<0)throw Error('Meta inválida');goals[k]=Math.round(v*100);}
+ await persist({...s,reserveGoals:{...s.reserveGoals,[summaryMonth]:goals}},'history');break;
+ }
+ case 'optional-reserves':{
  const r={};let sum=0;
  for(const k of ['maintenance','college','vehicle']){const rate=Number(f[k+'Rate']);if(!Number.isFinite(rate)||rate<0||rate>100)throw Error('Percentual inválido.');r[k+'Rate']=rate;r[k+'Enabled']=f[k+'Enabled']==='1';if(r[k+'Enabled'])sum+=rate;}
  if(sum>100)throw Error('Reservas não podem ultrapassar 100% do lucro.');
