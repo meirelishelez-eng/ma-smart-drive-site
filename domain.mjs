@@ -68,6 +68,35 @@ export function earnings(s, f, close=false) {
   if(end<Math.max(s.last??0,trip.anchor)) throw Error('KM final deve ser igual ou superior a '+kmText(Math.max(s.last??0,trip.anchor))+'. Confira o painel do veículo.');
   return {...s,last:end,active:null,history:[{...trip,end},...s.history],agenda:{...s.agenda,[trip.date]:'Trabalhou'}};
 }
+// Quantities use up to three decimal places, as printed on fuel receipts.
+export function fuelDetails(fields, amount) {
+  function positive(raw,label) {
+    const text=String(raw??'').trim().replace(/^R\$\s*/,'');
+    if(!text)return null;
+    if(!/^\d{1,6}(?:[.,]\d{1,3})?$/.test(text))throw Error('Confira '+label+' (até 3 casas decimais).');
+    const value=Number(text.replace(',','.'));
+    if(!(value>0))throw Error('Informe '+label+' maior que zero.');
+    return value;
+  }
+  let liters=positive(fields.liters,'a quantidade de litros'),literPrice=positive(fields.literPrice,'o preço por litro');
+  if(amount>0){
+    if(liters===null&&literPrice!==null)liters=Math.round(amount/100/literPrice*1000)/1000;
+    if(literPrice===null&&liters!==null)literPrice=Math.round(amount/100/liters*1000)/1000;
+    if(liters===0||literPrice===0)throw Error('Confira o valor, os litros e o preço por litro.');
+  }
+  return {liters,literPrice};
+}
+// Estimate based on the current receipt and the preceding real fill odometer.
+// Partial fills are not a measurement of actual tank consumption.
+export function fuelConsumption(current, rows) {
+  if(!Number.isFinite(current.km)||!(current.liters>0))return null;
+  const previous=rows.filter(f=>f.id!==current.id&&Number.isFinite(f.km)&&f.date<=current.date&&f.km<=current.km)
+    .sort((a,b)=>b.km-a.km||b.date.localeCompare(a.date))[0];
+  if(!previous)return null;
+  const distance=current.km-previous.km;
+  if(distance<=0)return null;
+  return {distance,kmPerLiter:distance/current.liters,previousKm:previous.km};
+}
 export function refuel(s,f,id,today=day()) {
   checkDay(f.date,today,s.startDate??cutoff);
   const amount=cents(f.amount), km=odometer(f.km,s.last,true), journeyDate=f.journeyDate||null;
