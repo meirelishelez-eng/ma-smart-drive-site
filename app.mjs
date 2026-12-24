@@ -1,5 +1,5 @@
 import * as api from './api.mjs?v=session-20261224-v15';
-import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=ganhos-20261224-v16';
+import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,fuelDetails,fuelConsumption,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=litros-20261224-v17';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
 const root = document.querySelector('#app');
@@ -14,6 +14,34 @@ const wrap=(title,content)=>'<section class="panel" id="screen"><h2>'+title+'</h
 const moneyText=value=>(value/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const moneyField=(title,name,value=0,required=true)=>'<label>'+title+'<span class="money-input"><span aria-hidden="true">R$</span><input name="'+name+'" type="text" inputmode="decimal" data-money autocomplete="off" placeholder="0,00" value="'+esc(value==null?'':moneyText(value))+'" '+(required?'required':'')+'></span></label>';
 const optionalMoney=(label,name,value)=>moneyField(label,name,value??null,false);
+const decimalText=(value,places=3)=>Number(value).toLocaleString('pt-BR',{minimumFractionDigits:0,maximumFractionDigits:places});
+const fuelPriceText=value=>Number(value).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3});
+const fuelPriceField=()=>'<label>Preço por litro (opcional)<span class="money-input"><span aria-hidden="true">R$</span><input name="literPrice" inputmode="decimal" type="text" autocomplete="off" placeholder="5,999"></span></label>';
+const fuelHistoryInfo=f=>{const c=fuelConsumption(f,s.fuel);return (f.liters>0?' · '+decimalText(f.liters)+' L':'')+(f.literPrice>0?' · R$ '+fuelPriceText(f.literPrice)+'/L':'')+(c?' · '+decimalText(c.kmPerLiter,2)+' km/L estimados':'');};
+function fuelDashboard(){
+  const last=[...s.fuel].sort((a,b)=>b.date.localeCompare(a.date)||b.km-a.km)[0];
+  if(!last)return '';
+  const c=fuelConsumption(last,s.fuel);
+  return '<section class="panel"><h2>Consumo do Grand Siena</h2><p>Último abastecimento: '+show(last.date)+' · '+brl(last.amount)+(last.liters>0?' · '+decimalText(last.liters)+' L':'')+'</p><p><strong>'+(c?decimalText(c.kmPerLiter,2)+' km/L estimados':'Consumo entre abastecimentos: faltam litros ou KM anterior.')+'</strong></p>'+(c?'<small>'+decimalText(c.distance)+' km entre abastecimentos. Leituras parciais podem distorcer a média.</small>':'')+'</section>';
+}
+function updateFuelPreview(form){
+  const node=form?.querySelector('[data-fuel-preview]');if(!node)return;
+  try{
+    const fields=Object.fromEntries(new FormData(form));
+    const amount=cents(fields.amount||'0');
+    const info=fuelDetails(fields,amount);
+    let messages=[];
+    if(info.liters>0)messages.push('Litros: '+decimalText(info.liters)+' L'+(!fields.liters?' (calculado)':''));
+    if(info.literPrice>0)messages.push('Preço por litro: R$ '+fuelPriceText(info.literPrice)+(!fields.literPrice?' (calculado)':''));
+    if(info.liters>0&&fields.km){
+      try{
+        const estimate=fuelConsumption({id:null,date:fields.date,km:odometer(fields.km,s.last,true),liters:info.liters},s.fuel);
+        messages.push(estimate?'Consumo estimado: '+decimalText(estimate.kmPerLiter,2)+' km/L · '+decimalText(estimate.distance)+' km desde o abastecimento anterior.':'Consumo entre abastecimentos: aguardando uma leitura anterior com KM menor.');
+      }catch{/* The KM may still be being typed. */}
+    }
+    node.textContent=messages.join(' | ')||'Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.';
+  }catch(error){node.textContent=error.message;}
+}
 const submit=(label='Salvar')=>'<button class="primary" type="submit">'+label+'</button>';
 let s=empty(),version=0,mode='home',target=null,segment='first',access=null,estimate=null,busy=false,notice='',readOnlyAfterClose=false,pendingScreen=null;
 api.acceptInvitation();
@@ -59,7 +87,7 @@ function render(){
   '<div class="actions">'+(s.active?button('Atualizar / corrigir ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
   (!s.active&&t?'<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(t.date))+'</div>':'')+
   (s.active?routeHistory(s.active)+performance(s.active)+(s.active.date==='2026-12-23'&&s.last===200356?button('Corrigir KM inicial para 200.327','correct-test-km','primary'):''):'')+(s.active?'':'<details><summary>Ferramentas de deslocamento</summary>'+button('Estimar KM por endereço','map')+'</details>')+
-  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+'</nav><details><summary>Mais opções</summary>'+button('Agenda','agenda')+button('Manutenção','maintenance')+'</details>'+
+  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+'</nav>'+fuelDashboard()+'<details><summary>Mais opções</summary>'+button('Agenda','agenda')+button('Manutenção','maintenance')+'</details>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
   '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+'<details><summary>Conta e sincronização</summary>'+button('Recarregar dados','reload')+button('Sair','logout')+'</details>'+'</div></footer>';
 }
@@ -103,7 +131,7 @@ function ariSummary(date=null){
     '<p>🔵 Saldo Uber + 99 <strong>'+brl(remaining)+' · '+percent(remaining)+'</strong></p><p>🟠 Abastecimento Uber <strong>'+brl(uber)+' · '+percent(uber)+'</strong></p><p>🟣 Abastecimento outros <strong>'+brl(cacau+pm+pending)+' · '+percent(cacau+pm+pending)+'</strong></p>'+
     
     (!date?'<details open><summary>Ganhos por dia</summary>'+rows.map(([d,v])=>'<div class="history-earning"><p>'+show(d)+' · <b>'+brl(v)+'</b></p>'+button('Corrigir ganhos','correct-earnings:'+esc(d))+'</div>').join('')+'</details>':'')+
-    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
+    '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+fuelHistoryInfo(f)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
 }
 
 function dailyMetrics(t,fuel,split,base,total){
@@ -209,7 +237,7 @@ function screen(){
       if(!s.active)return wrap('Ganhos','<p>Nenhuma jornada em andamento. Use o histórico para corrigir ganhos já registrados.</p>');
       return wrap(mode==='earn'?'Atualizar ganhos':'Finalizar jornada','<form data-form="'+mode+'">'+moneyField('Uber + 99 sem espécie','digital',s.active?.digital)+moneyField('Dinheiro recebido em espécie','cash',s.active?.cash)+field('Horas trabalhadas (opcional)','hours','text',s.active?.hours??'','inputmode="decimal"')+(mode==='close'?kmField('KM completo ou últimos três dígitos'):'')+'<details><summary>Repasses e outros custos (opcional)</summary>'+optionalMoney('Repasse bancário efetivamente recebido','credited',s.active?.credited)+optionalMoney('A receber','receivable',s.active?.receivable)+optionalMoney('Outros custos da jornada pagos','otherCosts',s.active?.otherCosts)+'</details>'+photo()+submit()+'</form>');
     case 'fuel':
-      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor do abastecimento','amount')+'<details><summary>Consumo do Grand Siena (opcional)</summary>'+field('Litros abastecidos','liters','number','','min="0.01" step="0.001"')+field('Preço por litro (R$)','literPrice','number','','min="0.01" step="0.001"')+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label></details><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
+      return wrap('Abastecimento','<form data-form="fuel">'+dateField()+kmField('KM real no painel (confirme ou corrija)',s.last??'')+moneyField('Valor do abastecimento','amount')+field('Quantidade abastecida (litros)','liters','text','','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField()+'<label>Combustível<select name="fuelType">'+['Não informado','Etanol','Gasolina'].map(x=>option(x)).join('')+'</select></label><p data-fuel-preview aria-live="polite">Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.</p><small>Consumo em km/L é estimado entre abastecimentos. Abastecimentos parciais podem distorcer a média.</small><p>Último KM real: '+kmText(s.last)+' · Confira no painel antes de salvar.</p>'+
       '<label>Jornada<select name="journeyDate">'+(s.active?option(s.active.date,show(s.active.date)+' · Jornada aberta'):'')+option('','Avulso')+s.history.map(t=>option(t.date,show(t.date))).join('')+'</select></label>'+
       '<label>Finalidade<select name="category">'+['Uber/99','Outros'].map(x=>option(x)).join('')+'</select></label><label>Quem pagou<select name="payer">'+['Ariadne','Meirelis'].map(x=>option(x)).join('')+'</select></label>'+
       '<label>Meio de pagamento<select name="method">'+['Pix','Dinheiro','Débito','Crédito'].map(x=>option(x)).join('')+'</select></label>'+photo()+submit()+'</form>');
@@ -222,7 +250,7 @@ function screen(){
     }
     case 'history':
       return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+periodPanel()+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+'</div>').join('')+
-      s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
+      s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+fuelHistoryInfo(f)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
       return selected()?wrap('Resumo da jornada',dailyPanel()):'';
@@ -295,6 +323,7 @@ root.addEventListener('focusout',e=>{
   try{input.value=moneyText(cents(input.value));}catch{/* Keep invalid text visible for the submit error. */}
 });
 root.addEventListener('input',e=>{
+  if(e.target.form?.dataset.form==='fuel'&&['amount','liters','literPrice','km','date'].includes(e.target.name))updateFuelPreview(e.target.form);
   if(e.target.id==='rateio-percent'){document.querySelector('#rateio-text').textContent=rateioData(target).join('\n');return;}
   if(e.target.name==='street'){
     picked=null;estimate=null;lookupNumber++;clearTimeout(lookupTimer);
@@ -320,6 +349,7 @@ root.addEventListener('change',async e=>{
     if(km&&form.elements.km)form.elements.km.value=km;
     if(amount&&form.dataset.form==='fuel'&&/litro|combust|gasolina|etanol/i.test(text))form.elements.amount.value=moneyText(cents(amount));
     else if(amount&&form.elements.digital&&/ganho|uber|99/i.test(text))form.elements.digital.value=moneyText(cents(amount));
+    if(form.dataset.form==='fuel')updateFuelPreview(form);
     status.textContent=km||amount?'Confira os valores sugeridos antes de salvar.':'Não foi possível identificar os campos. Preencha manualmente.';
   }catch{status.textContent='Não foi possível ler a imagem. Preencha manualmente.';}finally{bitmap?.close();}
 });
@@ -423,9 +453,8 @@ root.addEventListener('submit',async e=>{
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         if(s.fuel.some(x=>x.date===next.fuel[0].date&&x.km===next.fuel[0].km&&x.amount===next.fuel[0].amount&&x.payer===next.fuel[0].payer)&&!window.confirm('Possível abastecimento duplicado. Salvar mesmo assim?'))break;
-        const liters=Number(f.liters)||null, price=Number(f.literPrice)||null;
-        if((liters!==null&&liters<=0)||(price!==null&&price<=0))throw Error('Confira litros e preço.');
-        next.fuel[0]={...next.fuel[0],category:f.category,liters:liters??(price?next.fuel[0].amount/100/price:null),literPrice:price,fuelType:f.fuelType};
+        const details=fuelDetails(f,next.fuel[0].amount);
+        next.fuel[0]={...next.fuel[0],category:f.category,...details,fuelType:f.fuelType};
         await persist(next);break;
       }
       case 'agenda':await persist(schedule(s,f.date,f.status),'agenda');break;
