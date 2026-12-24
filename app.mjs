@@ -218,7 +218,7 @@ function periodPanel(){
  const last=summaryMonth===day().slice(0,7)?end:shiftDay(end,-1);
  const monday=shiftDay(last,-((new Date(last+'T12:00:00Z').getUTCDay()+6)%7));
  const goals=s.reserveGoals?.[summaryMonth]??{}, used=monthReserveMap(summaryMonth).used;
- return '<section class="period-grid">'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<div class="period-card"><h3>Fechamento '+label.toLowerCase()+'</h3><small>'+show(start)+' a '+show(end)+'</small><div class="share-actions">'+button('ChatGPT','period-chatgpt:'+start+':'+end,'primary')+button('WhatsApp','period-share:'+start+':'+end,'whatsapp')+'</div><details><summary>Ver fechamento</summary><pre>'+esc(styledReport(periodReport(start,end)))+'</pre>'+button('Copiar relatório','period-copy:'+start+':'+end)+'</details></div>').join('')+'</section>'+
+ return '<section class="period-grid">'+[['Semanal',monday,last],['Mensal',summaryMonth+'-01',last]].map(([label,start,end])=>'<div class="period-card"><h3>Fechamento '+label.toLowerCase()+'</h3><small>'+show(start)+' a '+show(end)+'</small><div class="share-actions">'+button('ChatGPT','period-chatgpt:'+start+':'+end,'primary')+button('WhatsApp','period-share:'+start+':'+end,'whatsapp')+'</div><details><summary>Ver resumo</summary><pre>'+esc(styledReport(shortPeriod(start,end)))+'</pre></details><details><summary>Relatório completo</summary><pre>'+esc(styledReport(periodReport(start,end)))+'</pre>'+button('Copiar detalhado','period-copy:'+start+':'+end)+button('ChatGPT detalhado','period-chatgpt-complete:'+start+':'+end)+'</details></div>').join('')+'</section>'+
  '<details><summary>Metas mensais das reservas</summary><form data-form="reserve-goals">'+reserveDefs.map(([k,label])=>'<p>'+label+': '+brl(used[k])+' / '+(goals[k]>0?brl(goals[k]):'sem teto')+'</p>'+optionalMoney('Meta '+label,k,goals[k]??null)).join('')+submit('Salvar metas')+'</form><small>Ao atingir o teto mensal, novas reservas dessa categoria ficam zeradas. Alterações recalculam o mês.</small></details>'+
  '<details><summary>Consumo médio estimado</summary><p>'+esc(consumptionWindow(last,7))+'</p><p>'+esc(consumptionWindow(last,30))+'</p><small>Quilômetros registrados / litros abastecidos; não é medição tanque a tanque.</small></details>';
 
@@ -270,7 +270,7 @@ function reportIcon(line){
  if(/^(faturamento|ganhos|dinheiro|espécie)/.test(label))return '💰';
  if(/^(km|hodômetro|deslocamento)/.test(label))return '🛣️';
  if(/^(abastecimento|combustível|litros|comprovante|consumo|custo médio)/.test(label))return '⛽';
- if(/^(lucro disponível|saldo após|saldo uber)/.test(label))return '✅';
+ if(/^(lucro disponível|saldo disponível|saldo após|saldo uber)/.test(label))return '✅';
  if(/^(lucro|outros custos|horas|faturamento\/km)/.test(label))return '📊';
  if(/^(reserva|manutenção|faculdade|financiamento)/.test(label))return '🛡️';
  if(/^(parcela|acerto|repasse|a receber)/.test(label))return '🤝';
@@ -302,6 +302,48 @@ function reportDate(date){
    if(routes.length)lines.push(...routes.map(([key,l])=>'Deslocamento '+(key==='pickup'?'Meirelis':key==='first'?'primeira corrida':'última corrida')+': '+kmText(l.km)+' estimados'));
  }else lines.splice(1,0,'Status: histórico antigo sem detalhamento');
  return lines;
+}
+// The default share is concise; the complete ledger export remains available.
+function shortDay(date,financial=false){
+ const t=allTrips().find(x=>x.date===date),legacy=(s.archive??[]).find(x=>x.date===date);
+ if(!t&&!legacy)throw Error('Jornada não encontrada.');
+ const active=s.active?.date===date,fs=periodFuel(date),fuel=fs.reduce((sum,f)=>sum+f.amount,0);
+ const liters=fs.reduce((sum,f)=>sum+(Number(f.liters)||0),0);
+ const lines=['M&A Drive 360 · '+show(date)+(active?' · PARCIAL':t?' · FINALIZADA':' · HISTÓRICO')];
+ if(!t){
+  lines.push('Faturamento: '+brl(legacy.amount),'Abastecimento registrado: '+brl(fuel),'Saldo: a confirmar (histórico sem detalhamento)');
+ }else{
+  const n=tripNumbers(t),gross=n.gross,reserves=monthReserveMap(date.slice(0,7)).out[date]??{},reserved=reserveDefs.reduce((sum,[k])=>sum+(reserves[k]??0),0);
+  lines.push('Faturamento: '+brl(gross)+' · Digital '+brl(t.digital)+' | Espécie '+brl(t.cash));
+  lines.push('Abastecimento: '+brl(fuel)+(fuel!==n.uber?' · Uber '+brl(n.uber):'')+(liters>0?' · '+decimalText(liters,2)+' L'+(fs.some(f=>!(f.liters>0))?' informados':''):''));
+  if(n.cost>0)lines.push('Outros custos: '+brl(n.cost));
+  if(reserved>0)lines.push('Reservas: '+brl(reserved)+' ('+reserveDefs.filter(([k])=>reserves[k]>0).map(([k,label])=>label+' '+brl(reserves[k])).join(' · ')+')');
+  lines.push('Saldo disponível estimado: '+brl(n.base-reserved));
+  const km=t.start!=null&&t.end!=null?t.end-t.start:null;
+  const partial=active&&t.start!=null?Math.max(0,(s.last??t.start)-t.start,Object.values(t.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0)):null;
+  const distance=km??partial;
+  lines.push('KM: '+(distance==null?'a confirmar':kmText(distance)+(active?' parciais':''))+(t.hours>0?' · '+decimalText(t.hours,2)+' h':'')+(km>0&&liters>0&&fs.every(f=>f.liters>0)?' · '+decimalText(km/liters,2)+' km/L est.':''));
+  lines.push('Meta: '+Math.round(gross/goals(date).base*100)+'%'+(n.pending?' · Rateio pendente':''));
+  if(financial)lines.push('Repasse: '+(t.credited==null?'a conciliar':brl(t.credited))+(t.receivable!=null?' · A receber '+brl(t.receivable):''));
+ }
+ if(financial){
+  lines.push('UBER-'+date+' · '+(t?'Rev. '+(t.revision??0):'Histórico')+(active?' · PARCIAL':''));
+  if(fs.length)lines.push(...fs.map((f,i)=>'Comprovante '+(f.id??'legado '+(f.period??f.date??date)+' #'+(i+1))+': '+brl(f.amount)+' · '+(f.category??'Finalidade a confirmar')+' · '+(f.payer??'Pagador a confirmar')+' · '+(f.method??'Pagamento a confirmar')));
+  lines.push('Conciliar pelo ID/revisão; sem duplicidade. Reservas são provisões, não despesas.');
+ }
+ return lines;
+}
+function shortPeriod(start,end,financial=false){
+ const full=periodReport(start,end),line=(prefix)=>full.find(x=>x.startsWith(prefix));
+ const rows=[full[0],line('Jornadas detalhadas:'),line('Faturamento total:'),line('Abastecimento total:')].filter(Boolean);
+ const trips=s.history.filter(t=>t.date>=start&&t.date<=end);
+ const reserve=full.filter(x=>x.startsWith('Reserva '));
+ if(reserve.length)rows.push('Reservas: '+reserve.map(x=>x.replace(/^Reserva /,'')).join(' · '));
+ if(trips.length)rows.push(line('Lucro disponível detalhado:').replace('Lucro disponível detalhado:','Saldo disponível estimado (detalhado):'),line('KM registrados:'));
+ const warning=line('Jornadas com rateio pendente:'),legacy=line('Histórico antigo sem detalhamento:');
+ if(warning||legacy)rows.push([warning,legacy].filter(Boolean).join(' · '));
+ if(financial)rows.push('Período '+start+' a '+end+' · consolidado para conferência; não relançar totais ou duplicar jornadas.');
+ return rows.filter(Boolean);
 }
 function financeExport(date=target){
  const t=allTrips().find(x=>x.date===date),archived=(s.archive??[]).find(x=>x.date===date);
@@ -338,8 +380,8 @@ function shareWhatsApp(lines){
 }
 function dailyPanel(){
  const t=selected(),legacy=(s.archive??[]).find(x=>x.date===target);if(!t&&!legacy)return '';
- const lines=reportDate(target),net=lines.find(x=>x.startsWith('Lucro disponível:'))??'';
- return '<section class="card report-hero"><small>JORNADA · '+show(target)+(s.active?.date===target?' · PARCIAL':'')+'</small><h2>'+brl(t?t.digital+t.cash:legacy.amount)+'</h2><p>Faturamento bruto</p><p><strong>'+esc(net)+'</strong></p></section>'+shareButtons(target)+'<details class="report-detail"><summary>Relatório completo</summary><pre id="rateio-text">'+esc(styledReport(lines))+'</pre>'+button('Copiar relatório','copy')+'</details>'+
+ const lines=reportDate(target);
+ return '<section class="card report-hero"><pre style="font:inherit;line-height:1.6">'+esc(styledReport(shortDay(target)))+'</pre></section>'+shareButtons(target)+'<details class="report-detail"><summary>Relatório completo</summary><pre id="rateio-text">'+esc(styledReport(lines))+'</pre>'+button('Copiar detalhado','copy')+button('ChatGPT detalhado','chatgpt-complete:'+esc(target))+'</details>'+
  '<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(target))+'</div>'+(readOnlyAfterClose?'':reserveOptions(t))+(t?'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>':'')+
  (periodFuel(target).length?'<details><summary>Abastecimentos vinculados</summary>'+periodFuel(target).map(fuelHistoryRow).join('')+'</details>':'');
 }
@@ -529,8 +571,9 @@ root.addEventListener('click',async e=>{
     }
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
     if(action==='rateio-copy'){await navigator.clipboard.writeText(styledReport(reportDate(arg??target)));setNotice('Resumo copiado.');return;}
-    if(action==='rateio-share'){shareWhatsApp(reportDate(arg??target));return;}
-    if(action==='chatgpt-share'){await shareToChat(styledReport(financeExport(arg??target).split('\n')));return;}
+    if(action==='rateio-share'){shareWhatsApp(shortDay(arg??target));return;}
+    if(action==='chatgpt-share'){await shareToChat(styledReport(shortDay(arg??target,true)));return;}
+    if(action==='chatgpt-complete'){await shareToChat(styledReport(financeExport(arg??target).split('\n')));return;}
     if(action==='copy-draft'){await navigator.clipboard.writeText(shareDraft??'');setNotice('Relatório copiado.');return;}
     if(action==='close-draft'){shareDraft=null;notice='';render();return;}
     if(action==='correct-fuel'){
@@ -551,9 +594,10 @@ root.addEventListener('click',async e=>{
       if(selected().estimates?.[segment]&&!confirm('Substituir a estimativa anterior deste trecho? Não será somada duas vezes.'))return;
       busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
     }
-    if(['period-copy','period-share','period-chatgpt'].includes(action)){
-      if(action==='period-share')shareWhatsApp(periodReport(arg,arg2));
-      else if(action==='period-chatgpt')await shareToChat(styledReport(periodFinanceExport(arg,arg2).split('\n')));
+    if(['period-copy','period-share','period-chatgpt','period-chatgpt-complete'].includes(action)){
+      if(action==='period-share')shareWhatsApp(shortPeriod(arg,arg2));
+      else if(action==='period-chatgpt')await shareToChat(styledReport(shortPeriod(arg,arg2,true)));
+      else if(action==='period-chatgpt-complete')await shareToChat(styledReport(periodFinanceExport(arg,arg2).split('\n')));
       else {await navigator.clipboard.writeText(periodFinanceExport(arg,arg2));setNotice('Fechamento copiado.');}
       return;
     }
