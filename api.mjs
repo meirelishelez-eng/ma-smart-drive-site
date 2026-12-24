@@ -1,8 +1,8 @@
 import {config} from './config.mjs';
 const storageKey='ma-smart-drive-session';
 export const configured=()=>Boolean(config.url&&config.key);
-function readSession(){try{return JSON.parse(sessionStorage.getItem(storageKey));}catch{return null;}}
-export function clearSession(){sessionStorage.removeItem(storageKey);sessionStorage.removeItem(storageKey+'-setup');}
+function readSession(){try{return JSON.parse(localStorage.getItem(storageKey)??sessionStorage.getItem(storageKey));}catch{return null;}}
+export function clearSession(){localStorage.removeItem(storageKey);sessionStorage.removeItem(storageKey);sessionStorage.removeItem(storageKey+'-setup');}
 async function request(path,{method='GET',body,token}={}){
   if(!configured())throw Error('O site ainda aguarda a configuração de acesso.');
   const response=await fetch(config.url.replace(/\/$/,'')+path,{method,headers:{apikey:config.key,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -17,7 +17,7 @@ async function verifyOwner(access){
   const user=await request('/auth/v1/user',{token:access});
   if(user?.email?.toLowerCase()!==ownerEmail){clearSession();throw Error('Acesso exclusivo do administrador.');}
 }
-function keep(session){sessionStorage.setItem(storageKey,JSON.stringify(session));return session.access_token;}
+function keep(session){localStorage.setItem(storageKey,JSON.stringify(session));sessionStorage.removeItem(storageKey);return session.access_token;}
 export async function token(){
   const session=readSession();
   if(!session?.access_token)return null;
