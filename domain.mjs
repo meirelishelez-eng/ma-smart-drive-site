@@ -31,13 +31,18 @@ export function odometer(text, previous, short = false) {
   if(next-previous>350) throw Error('Confira a distância e informe o hodômetro completo.');
   return next;
 }
+function validDay(date){
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+  const parsed=new Date(date+'T12:00:00Z');
+  return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===date;
+}
 function checkDay(date, today, minimum = cutoff) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today || date < minimum) throw Error('Confira a data.');
+  if (!validDay(date) || date > today || date < minimum) throw Error('Confira a data.');
 }
 export function launch(s, fields, today = day()) {
   const {date,km,initial='',resume=false} = fields;
   checkDay(date,today,s.startDate??cutoff);
-  if(s.active || s.history.some(t=>t.date===date)) throw Error('Já existe uma jornada aberta ou registrada nesta data.');
+  if(s.active || s.history.some(t=>t.date===date)||(s.archive??[]).some(t=>t.date===date)) throw Error('Já existe uma jornada aberta ou registrada nesta data.');
   const anchor=odometer(km,s.last);
   const start=resume?(initial?odometer(initial,s.last):null):anchor;
   if(anchor<(s.last??0)||start!==null&&(start<(s.last??0)||start>anchor)) throw Error('Confira o hodômetro inicial e o último registro.');
@@ -50,7 +55,7 @@ export function correctEarnings(s,date,f) {
   const matches=(s.archive??[]).filter(t=>t.date===date);
   if(matches.length!==1)throw Error('Registro de ganhos não encontrado ou duplicado.');
   const amount=cents(f.amount);
-  return {...s,archive:s.archive.map(t=>t.date===date?{...t,amount}:t)};
+  return {...s,archive:s.archive.map(t=>t.date===date?{...t,amount,revision:(t.revision??0)+1}:t)};
 }
 export function earnings(s, f, close=false) {
   if(!s.active) throw Error('Abra uma jornada.');
@@ -83,6 +88,7 @@ export function fuelDetails(fields, amount) {
     if(liters===null&&literPrice!==null)liters=Math.round(amount/100/literPrice*1000)/1000;
     if(literPrice===null&&liters!==null)literPrice=Math.round(amount/100/liters*1000)/1000;
     if(liters===0||literPrice===0)throw Error('Confira o valor, os litros e o preço por litro.');
+    if(liters!==null&&literPrice!==null&&Math.abs(amount/100-liters*literPrice)>Math.max(.05,.0005*(liters+literPrice)+.01))throw Error('O valor não confere com os litros e o preço por litro. Corrija os dados ou deixe o preço em branco para calculá-lo.');
   }
   return {liters,literPrice};
 }
@@ -90,7 +96,7 @@ export function fuelDetails(fields, amount) {
 // Partial fills are not a measurement of actual tank consumption.
 export function fuelConsumption(current, rows) {
   if(!Number.isFinite(current.km)||!(current.liters>0))return null;
-  const previous=rows.filter(f=>f.id!==current.id&&Number.isFinite(f.km)&&f.date<=current.date&&f.km<=current.km)
+  const previous=rows.filter(f=>f!==current&&(current.id==null||f.id!==current.id)&&Number.isFinite(f.km)&&typeof f.date==='string'&&f.date<=current.date&&f.km<=current.km)
     .sort((a,b)=>b.km-a.km||b.date.localeCompare(a.date))[0];
   if(!previous)return null;
   const distance=current.km-previous.km;
@@ -104,7 +110,8 @@ export function refuel(s,f,id,today=day()) {
   if(journeyDate&&journeyDate!==s.active?.date&&!s.history.some(t=>t.date===journeyDate)) throw Error('Jornada inexistente.');
   if(s.fuel.some(x=>x.id===id||(x.date===f.date&&x.km===km&&x.amount===amount))) throw Error('Abastecimento já registrado.');
   const last=Math.max(km,s.last??km);
-  return {...s,last,other:s.other+(!s.active&&s.last!==null?last-s.last:0),history:s.history.map(t=>t.date===journeyDate?{...t,revision:t.revision+1}:t),fuel:[{id,date:f.date,km,amount,journeyDate,payer:f.payer,method:f.method},...s.fuel]};
+  const effectiveDate=journeyDate??f.date,revise=t=>t.date===effectiveDate?{...t,revision:(t.revision??0)+1}:t;
+  return {...s,last,other:s.other+(!s.active&&s.last!==null?last-s.last:0),active:s.active?revise(s.active):null,history:s.history.map(revise),...(s.archive?{archive:s.archive.map(revise)}:{}),fuel:[{id,date:f.date,km,amount,journeyDate,payer:f.payer,method:f.method},...s.fuel]};
 }
 export function fuelRecord(s,key) {
   const match=/^(fuel|archiveFuel)-(\d+)$/.exec(String(key??''));
@@ -140,12 +147,12 @@ export function correctFuel(s,key,f,expected,today=day()){
   const revise=t=>dates.has(t.date)?{...t,revision:(t.revision??0)+1}:t;
   const last=list==='fuel'?Math.max(s.last??0,updated.km):s.last;
   const other=s.other+(!s.active&&s.last!=null?Math.max(0,last-s.last):0);
-  return {...s,[list]:rows,last,other,active:s.active?revise(s.active):null,history:s.history.map(revise)};
+  return {...s,[list]:rows,last,other,active:s.active?revise(s.active):null,history:s.history.map(revise),...(s.archive?{archive:s.archive.map(revise)}:{})};
 }
 export const statuses=['Folga','Mecânico','Férias','Não trabalhou','Planejado','Trabalhou'];
 export function schedule(s,date,status,today=day()){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<(s.startDate??cutoff)||!statuses.includes(status)||date>today&&status==='Trabalhou') throw Error('Confira a situação e a data.');
-  if((s.active?.date===date||s.history.some(x=>x.date===date))&&status!=='Trabalhou') throw Error('Há uma jornada registrada nesse dia.');
+  if(!validDay(date)||date<(s.startDate??cutoff)||!statuses.includes(status)||date>today&&status==='Trabalhou') throw Error('Confira a situação e a data.');
+  if((s.active?.date===date||s.history.some(x=>x.date===date)||(s.archive??[]).some(x=>x.date===date))&&status!=='Trabalhou') throw Error('Há uma jornada registrada nesse dia.');
   return {...s,agenda:{...s.agenda,[date]:status}};
 }
 export function changeTrip(s,date,update) {
@@ -156,7 +163,7 @@ export function changeTrip(s,date,update) {
 export function allocate(s,date,parts){
   return changeTrip(s,date,t=>{
     if(t.start==null||t.end==null||Object.values(parts).some(x=>!Number.isInteger(x)||x<0)||Object.values(parts).reduce((a,b)=>a+b,0)!==t.end-t.start) throw Error('O rateio precisa somar a distância medida.');
-    return {...t,allocation:parts,revision:t.revision+1};
+    return {...t,allocation:parts,allocationSource:'manual',revision:(t.revision??0)+1};
   });
 }
 export function report(t, fuel) {
@@ -183,4 +190,5 @@ export function report(t, fuel) {
     ...(t.hours?['Horas: '+t.hours+' · Ganhos/h: '+brl(total/t.hours)]:[]),
   ].join('\n');
 }
+
 
