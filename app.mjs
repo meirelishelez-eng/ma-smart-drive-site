@@ -101,6 +101,17 @@ function ariSummary(date=null){
     '<details open><summary>Abastecimentos do período</summary>'+fuel.map(f=>'<p>'+esc(f.period??show(f.date))+' · '+brl(f.amount)+' · '+esc(f.category==='Uber/99'?'Uber/99':'Outros')+'</p>').join('')+'</details></section>';
 }
 
+function dailyMetrics(t,fuel,split,base,total){
+ const lines=[];
+ if(t?.hours>0)lines.push('Horas: '+t.hours+' · Bruto/h: '+brl(Math.round(total/t.hours))+' · Lucro/h: '+brl(Math.round(base/t.hours)));
+ const p=automaticParts(t);if(p?.uber>0)lines.push('Faturamento/KM Uber: '+brl(Math.round(total/p.uber)));
+ if(split&&fuel.every(f=>['Meirelis','Ariadne'].includes(f.payer))){
+ const paid=fuel.filter(f=>f.payer==='Meirelis').reduce((n,f)=>n+f.amount,0), due=split.cacau+split.pm;
+ if(split.outros===0){const balance=due-paid;lines.push('Acerto estimado: '+(balance>0?'Meirelis → Ariadne '+brl(balance):balance<0?'Ariadne → Meirelis '+brl(-balance):'Quitado pelo rateio (sem considerar transferências)'));}
+ else lines.push('Acerto pendente: há deslocamentos sem responsável.');
+ }
+ return lines;
+}
 function rateioData(date){
  const t=allTrips().find(x=>x.date===date);
  const archived=(s.archive??[]).find(x=>x.date===date);
@@ -120,7 +131,7 @@ function rateioData(date){
  const reserve=calc('maintenance',10),college=calc('college',10),vehicle=calc('vehicle',15);
  const net=base-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: '+brl(Math.round(fuelTotal/distance))]:[]),...(complete&&distance>0?['Litros abastecidos: '+liters.toFixed(2).replace('.',','),'Consumo aparente Grand Siena 1.0 2020: '+(distance/liters).toFixed(2).replace('.',',')+' km/l (estimativa; não mede consumo real do tanque)']:['Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Lucro antes das reservas: '+brl(base),...(reserve?['Reserva manutenção: '+brl(reserve)+' · '+(optional.maintenanceRate??10)+'% do lucro']:[]),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: '+brl(Math.round(fuelTotal/distance))]:[]),...(complete&&distance>0?['Litros abastecidos: '+liters.toFixed(2).replace('.',','),'Consumo aparente Grand Siena 1.0 2020: '+(distance/liters).toFixed(2).replace('.',',')+' km/l (estimativa; não mede consumo real do tanque)']:['Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),split?'Rateio por KM estimado.':'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+brl(costs),'Lucro antes das reservas: '+brl(base),...dailyMetrics(t,fuel,split,base,total),...(reserve?['Reserva manutenção: '+brl(reserve)+' · '+(optional.maintenanceRate??10)+'% do lucro']:[]),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
 }
 function reserveOptions(t){
  if(!t)return '';
@@ -318,7 +329,7 @@ root.addEventListener('click',async e=>{
       busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
     }
     if(action==='copy'){
-      try{await navigator.clipboard.writeText(report(selected(),s.fuel));setNotice('Relatório copiado.');}
+      try{await navigator.clipboard.writeText(financeExport());setNotice('Relatório copiado.');}
       catch{setNotice('Selecione o texto do relatório para copiar.');}
       return;
     }
@@ -339,6 +350,7 @@ root.addEventListener('submit',async e=>{
       case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
+        if(s.fuel.some(x=>x.date===next.fuel[0].date&&x.km===next.fuel[0].km&&x.amount===next.fuel[0].amount&&x.payer===next.fuel[0].payer)&&!window.confirm('Possível abastecimento duplicado. Salvar mesmo assim?'))break;
         const liters=Number(f.liters)||null, price=Number(f.literPrice)||null;
         if((liters!==null&&liters<=0)||(price!==null&&price<=0))throw Error('Confira litros e preço.');
         next.fuel[0]={...next.fuel[0],category:f.category,liters:liters??(price?next.fuel[0].amount/100/price:null),literPrice:price,fuelType:f.fuelType};
