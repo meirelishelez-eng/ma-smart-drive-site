@@ -1,4 +1,4 @@
-import * as api from './api.mjs?v=owner-20261223';
+import * as api from './api.mjs?v=session-20261224-v15';
 import {empty,day,brl,show,kmText,goals,greeting,launch,earnings,odometer,refuel,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=close-20261224';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
@@ -386,7 +386,7 @@ root.addEventListener('submit',async e=>{
       case 'login':await api.login(f.email,f.password);await refresh();break;
       case 'start':case 'resume':await persist(launch(s,{...f,resume:form.dataset.form==='resume'}));break;
       case 'earn':await persist(earnings(s,f));break;
-      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');break;
+      case 'close':target=s.active.date;await persist(earnings(s,f,true),'report');api.clearSession();setNotice('Jornada salva. Você pode copiar os relatórios; novo acesso exigirá login.');break;
       case 'fuel':{
         const next=refuel(s,f,crypto.randomUUID());
         if(s.fuel.some(x=>x.date===next.fuel[0].date&&x.km===next.fuel[0].km&&x.amount===next.fuel[0].amount&&x.payer===next.fuel[0].payer)&&!window.confirm('Possível abastecimento duplicado. Salvar mesmo assim?'))break;
@@ -423,4 +423,4 @@ root.addEventListener('submit',async e=>{
 });
 setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
-if(!setup)refresh().catch(error=>{api.clearSession();access=null;setNotice(error.message);render();});
+if(!setup)refresh().catch(error=>{access=null;setNotice(error.message);render();});
