@@ -53,10 +53,10 @@ function render(){
   '<progress max="100" value="'+Math.min(100,percent)+'" aria-label="Progresso da meta"></progress><div class="goals"><span>Meta base <b>'+brl(base)+'</b></span>'+
   (ideal?'<span>Meta ideal <b>'+brl(ideal)+'</b></span>':'')+'</div><p class="remaining">'+(total<base?'Faltam <b>'+brl(base-total)+'</b> para a meta base.':'Meta atingida')+'</p></section>'+
   '<div class="actions">'+(s.active?button('Atualizar ganhos','earn','primary')+button('Finalizar jornada','close')+(s.active.date==='2026-12-23'&&s.active.digital+s.active.cash===2000?button('Remover teste de R$ 20','remove-test'):''):button('Iniciar jornada','start','primary')+button('Já estou trabalhando','resume')+(t?.date==='2026-12-23'&&total===2000?button('Corrigir teste e retomar jornada','restore-test'):'') )+'</div>'+
-  (s.active?routeHistory(s.active)+performance(s.active)+(s.active.date==='2026-12-23'&&s.last===200356?button('Corrigir KM inicial para 200.327','correct-test-km','primary'):''):'')+'<section class="map" aria-label="Ilustração de mapa"><strong>Sorocaba, SP</strong>'+button('Estimar KM por endereço','map')+'</section>'+
-  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+button('Agenda','agenda')+button('Manutenção','maintenance')+'</nav>'+
+  (s.active?routeHistory(s.active)+performance(s.active)+(s.active.date==='2026-12-23'&&s.last===200356?button('Corrigir KM inicial para 200.327','correct-test-km','primary'):''):'')+(s.active?'':'<details><summary>Ferramentas de deslocamento</summary>'+button('Estimar KM por endereço','map')+'</details>')+
+  '<nav class="shortcuts" aria-label="Ferramentas do painel">'+button('Abastecer','fuel')+button('Histórico e relatórios','history')+'</nav><details><summary>Mais opções</summary>'+button('Agenda','agenda')+button('Manutenção','maintenance')+'</details>'+
   '<p id="notice" role="status">'+esc(notice)+'</p>'+screen()+
-  '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+button('Recarregar dados','reload')+button('Sair','logout')+'</div></footer>';
+  '<footer><span>Hodômetro '+kmText(s.last)+' · Outros '+kmText(s.other)+'</span><span>Use somente com o veículo estacionado.</span><div class="actions">'+'<details><summary>Conta e sincronização</summary>'+button('Recarregar dados','reload')+button('Sair','logout')+'</details>'+'</div></footer>';
 }
 let summaryMonth=day().slice(0,7);
 function automaticParts(t){
@@ -125,6 +125,15 @@ function reserveOptions(t){
  const r=t.optionalReserves??{};
  return '<details><summary>Reservas opcionais · faculdade e veículo</summary><form data-form="optional-reserves">'+optionalMoney('Reserva faculdade (R$)','college',r.college||null)+optionalMoney('Reserva financiamento veículo (R$)','vehicle',r.vehicle||null)+'<small>Deixe em branco para desativar. Valores por jornada.</small>'+submit('Salvar reservas')+'</form></details>';
 }
+function financeExport(){
+ const t=selected();if(!t)return rateioData(target).join('\n');
+ return ['PROJETO LIBERDADE 360 — IMPORTAR E CONCILIAR SEM DUPLICIDADE',report({...t,allocation:automaticParts(t)??t.allocation},s.fuel),...rateioData(target),'Rateio é gerencial: não lançar novamente os abastecimentos nem as reservas como despesas pagas.'].join('\n');
+}
+function dailyPanel(){
+ const t=selected();if(!t)return '';
+ const lines=rateioData(target), net=lines.find(x=>x.startsWith('Lucro disponível:'))??'';
+ return '<section class="card" style="padding:18px;border-radius:20px"><small>JORNADA · '+show(target)+'</small><h2>'+brl(t.digital+t.cash)+'</h2><p>Faturamento bruto</p><p><strong>'+esc(net)+'</strong></p><pre id="rateio-text" style="white-space:pre-wrap;font-size:14px;line-height:1.65">'+esc(lines.join('\n'))+'</pre></section><div class="actions">'+button('Enviar WhatsApp','rateio-share','primary')+button('Copiar para controle financeiro','copy','primary')+'</div>'+reserveOptions(t)+'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>';
+}
 function rateioScreen(){
  const dates=[...new Set([...allTrips().map(t=>t.date),...(s.archive??[]).map(t=>t.date)])].sort().reverse();
  if(!dates.length)return wrap('Rateio automático','<p>Nenhuma jornada registrada.</p>');
@@ -152,11 +161,11 @@ function screen(){
       '<p>'+planned.length+' dias planejados · '+brl(base)+(ideal!==base?' a '+brl(ideal):'')+' de projeção</p>'+dates.map(([d,status])=>'<p>'+show(d)+' · '+esc(status)+'</p>').join(''));
     }
     case 'history':
-      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+button('Rateio KM e combustível','allocate:'+esc(t.date))+'</div>').join('')+
+      return wrap('Histórico e relatórios','<label>Mês do resumo<select name="summaryMonth">'+[...new Set([summaryMonth,day().slice(0,7),...s.history.map(t=>t.date.slice(0,7)),...(s.archive??[]).map(t=>t.date.slice(0,7))])].sort().reverse().map(m=>'<option value="'+esc(m)+'" '+(m===summaryMonth?'selected':'')+'>'+esc(m.split('-').reverse().join('/'))+'</option>').join('')+'</select></label>'+ariSummary()+s.history.map(t=>'<div class="actions">'+button(show(t.date)+' · '+brl(t.cash+t.digital),'report:'+esc(t.date))+'</div>').join('')+
       s.fuel.map(f=>'<p>'+show(f.date)+' · '+brl(f.amount)+' · '+esc(f.method)+' · '+esc(f.payer)+'</p>').join('')+
       '<p><a href="https://ma-smart-drive-360.floot.app" target="_blank" rel="noopener noreferrer">Consultar histórico antigo no Floot</a></p>');
     case 'report':
-      return selected()?wrap('Relatório diário',ariSummary(target)+'<pre id="report-text">'+esc(report({...selected(),allocation:automaticParts(selected())??selected().allocation},s.fuel))+'</pre>'+button('Rateio automático','rateio:'+esc(target),'primary')+button('Copiar para o ChatGPT','copy','primary')+button('Estimar KM por endereço','map:'+esc(target))):'';
+      return selected()?wrap('Resumo da jornada',dailyPanel()):'';
     case 'allocate':
       return wrap('Rateio em quilômetros','<p>Rateio calculado ao abrir. Confira as estimativas e ajuste se necessário.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0"')).join('')+submit()+'</form>'+reserveOptions(selected()));
     case 'map':return mapScreen();
