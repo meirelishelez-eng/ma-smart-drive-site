@@ -106,3 +106,14 @@ details summary{font-size:.93rem;font-weight:650;color:#304b42}
 .preview-finance .preview-title{font-size:.96rem}
 .preview-icon{font-size:1rem;text-align:center;line-height:1.5}
 .manual-copy textarea{width:100%;resize:vertical;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:.83rem;line-height:1.5}
+
+
+/* V32: each journey has independent, touch-friendly route entries. */
+.route-entry{border-top:1px solid var(--line,#e3e6e9);padding:12px 0;overflow-wrap:anywhere}
+.route-entry small,.route-totals small{display:block;margin:.35rem 0;color:var(--muted,#697386)}
+.route-entry p{margin:.5rem 0;line-height:1.4}
+.route-entry .row-actions,.route-totals{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.route-totals{display:block;padding:.5rem 0}
+.route-alert{font-weight:600;color:#a92318}
+[data-form="route"] button{min-height:44px}
+[data-form="route"] input,[data-form="route"] select{max-width:100%;min-width:0}
