@@ -74,12 +74,13 @@ function go(next){
   if(readOnlyAfterClose){pendingScreen=next;access=null;notice='Jornada encerrada. Entre novamente para continuar.';render();return;}
   mode=next;estimate=null;notice='';shareDraft=null;render();document.querySelector('#screen')?.scrollIntoView({block:'start'});
 }
+const routeTotal=t=>Object.values(t?.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0);
 function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
-  const estimated=legs.reduce((n,[,l])=>n+(Number(l.km)||0),0);
+  const estimated=routeTotal(t);
   const end=s.active?.date===t?.date?s.last:t?.end;
   const measured=t?.start!=null&&end!=null?Math.max(0,end-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+button('Corrigir deslocamento','edit-route:'+esc(key)+':'+esc(t.date))+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
@@ -124,11 +125,11 @@ function metric(label,value){return '<div class="metric"><small>'+label+'</small
 function homeStats(t){
  const total=t.digital+t.cash, n=tripNumbers(t), active=s.active?.date===t.date;
  const measured=t.start!=null?(active?Math.max(0,(s.last??t.start)-t.start):t.end==null?null:t.end-t.start):null;
- const estimates=Object.values(t.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0);
+ const estimates=routeTotal(t);
  const known=active?Math.max(measured??0,estimates):measured;
  const reserve=monthReserveMap(t.date.slice(0,7)).out[t.date]??{};
  const available=n.base-reserveDefs.reduce((sum,[k])=>sum+(reserve[k]??0),0);
- return '<section class="metrics">'+metric('Combustível registrado',brl(n.fuel))+metric(active?'KM conhecido (parcial)':'KM real',known==null?'A confirmar':kmText(known))+metric('Ganhos por hora',t.hours>0?brl(total/t.hours):'A informar')+metric(n.pending||active?'Saldo estimado':'Saldo após reservas',brl(available))+'</section>';
+ return '<section class="metrics">'+metric('Combustível registrado',brl(n.fuel))+metric(active?'KM conhecido (parcial)':'KM real',known==null?'A confirmar':kmText(known))+metric('KM deslocamentos registrados',kmText(estimates))+metric('Ganhos por hora',t.hours>0?brl(total/t.hours):'A informar')+metric(n.pending||active?'Saldo estimado':'Saldo após reservas',brl(available))+'</section>';
 }
 function suggestions(t){
  const items=[];
@@ -478,14 +479,15 @@ function maintenanceScreen(){
   '<details><summary>Histórico de manutenção</summary>'+rows.map(r=>'<p>'+show(r.date)+' · '+esc(r.item)+' · '+kmText(r.km)+'</p>').join('')+'</details>');
 }
 function mapScreen(){
-  const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
+  const existing=selected()?.estimates?.[segment];
+   const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
   const street=segment==='pickup'?'Rua onde Meirelis embarcou':segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
   return wrap('Estimar KM por endereço','<div class="actions">'+button('Origem de Meirelis','pickup',segment==='pickup'?'primary':'')+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
     '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
-    '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+option('cacau','Cacau Park')+option('pm','PM · CPI-7')+'</select></label>'+
-    field(street,'street','search','','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
+    '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+'<option value="cacau" '+(existing?.stop==='cacau'?'selected':'')+'>Cacau Park</option><option value="pm" '+(existing?.stop==='pm'?'selected':'')+'>PM · CPI-7</option>'+'</select></label>'+
+    field(street,'street','search',existing?(segment==='first'?existing.to:existing.from):'','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
     '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
-    '<div id="route-result" aria-live="polite"></div>'+(selected()?'<form data-form="manual-route"><p>Se o cálculo automático falhar, informe a distância consultada no mapa.</p>'+field('Distância do trecho (km)','manualKm','text','','required inputmode="decimal" placeholder="Ex.: 12,5"')+submit('Confirmar distância manual')+'</form>':'<p>Abra uma jornada ou selecione uma jornada no histórico para salvar os deslocamentos.</p>')+(selected()?routeHistory(selected()):''));
+    '<div id="route-result" aria-live="polite"></div>'+(selected()?'<form data-form="manual-route"><p>Se o cálculo automático falhar, informe a distância consultada no mapa.</p>'+field('Distância do trecho (km)','manualKm','text',existing?.km??'','required inputmode="decimal" placeholder="Ex.: 12,5"')+submit(existing?'Salvar correção de deslocamento':'Confirmar distância manual')+'</form>':'<p>Abra uma jornada ou selecione uma jornada no histórico para salvar os deslocamentos.</p>')+(selected()?routeHistory(selected()):''));
 }
 let lookupTimer, lookupNumber=0, routeNumber=0, candidates=[], picked=null;
 async function lookup(broad=false){
@@ -618,6 +620,7 @@ root.addEventListener('click',async e=>{
     }
     if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
     if(action==='map'){target=arg??todayTrip()?.date??null;segment='pickup';picked=null;go('map');return;}
+    if(action==='edit-route'){if(!['pickup','first','last'].includes(arg))throw Error('Trecho inválido.');target=arg2;segment=arg;picked=null;go('map');return;}
     if(action==='first'||action==='last'||action==='pickup'){segment=action;picked=null;go('map');return;}
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
     if(action==='pick'){
@@ -628,7 +631,7 @@ root.addEventListener('click',async e=>{
     }
     if(action==='save-route'&&estimate&&selected()){
       if(selected().estimates?.[segment]&&!confirm('Substituir a estimativa anterior deste trecho? Não será somada duas vezes.'))return;
-      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:(t.revision??0)+1})),s.active?.date===target?'home':'report');return;
+      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:(t.revision??0)+1})),'map');return;
     }
     if(['period-copy','period-share','period-chatgpt','period-chatgpt-complete'].includes(action)){
       if(action==='period-share')shareWhatsApp(shortPeriod(arg,arg2));
@@ -703,7 +706,7 @@ root.addEventListener('submit',async e=>{
         const place=stop==='cacau'?'Cacau Park':'PM · CPI-7';
         if(selected().estimates?.[segment]&&!confirm('Substituir a distância anterior deste trecho?'))break;
         const leg={km,stop,from:segment==='first'?place:street,to:segment==='first'?street:place,source:'manual',savedAt:new Date().toISOString()};
-        await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:leg},revision:(t.revision??0)+1})),s.active?.date===target?'home':'report');break;
+        await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:leg},revision:(t.revision??0)+1})),'map');break;
       }
       case 'route': {
         const routeResult=form.parentElement.querySelector('#route-result'),request=++routeNumber;
