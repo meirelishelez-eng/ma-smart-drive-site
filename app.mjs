@@ -1,5 +1,5 @@
 import * as api from './api.mjs?v=auditoria-20261224-v22';
-import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,fuelDetails,fuelConsumption,fuelRecord,correctFuel,editedFuelDetails,statuses,schedule,report,allocate,changeTrip} from './domain.mjs?v=auditoria-20261224-v22';
+import {empty,day,brl,cents,show,kmText,goals,greeting,launch,earnings,correctEarnings,odometer,refuel,fuelDetails,fuelConsumption,fuelRecord,correctFuel,editedFuelDetails,statuses,schedule,report,allocate,changeTrip,routeRows,routeTotal,categoryOf,intervalInfo,allocationInfo,splitAllocation,saveLeg,deleteLeg,confirmLegs} from './domain.mjs?v=integracao-20261229-v32';
 import {groups,intervals,serviceNotes,services,nextDate,saveServices} from './maintenance.mjs';
 
 const root = document.querySelector('#app');
@@ -22,12 +22,12 @@ function fuelEditKey(f){
   const j=(s.archiveFuel??[]).indexOf(f);return j>=0?'archiveFuel-'+j:null;
 }
 function fuelEditButton(f){const key=fuelEditKey(f);return key?button('Corrigir abastecimento','correct-fuel:'+key):'';}
-function fuelHistoryRow(f){return '<div class="history-earning"><div><p>'+esc(f.period??show(f.date))+' · <b>'+brl(f.amount)+'</b>'+fuelHistoryInfo(f)+'</p><small>'+[f.category,f.method,f.payer].filter(Boolean).map(esc).join(' · ')+'</small></div>'+fuelEditButton(f)+'</div>';}
+function fuelHistoryRow(f){return '<div class="history-earning"><div><p>'+esc(f.period??show(f.date))+' · <b>'+brl(f.amount)+'</b>'+fuelHistoryInfo(f)+'</p><small>'+[f.category,f.method,f.payer,f.journeyDate?'Rateio '+show(f.journeyDate):null].filter(Boolean).map(esc).join(' · ')+'</small></div>'+fuelEditButton(f)+'</div>';}
 const selectField=(label,name,values,current)=>'<label>'+label+'<select name="'+name+'">'+[...new Set([...(current!==undefined&&current!==null?[current]:[]),...values])].map(v=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 function fuelForm(previous=null,archive=false){
   const editing=previous!==null, f=previous??{}, form=editing?'correct-fuel':'fuel';
-  const currentJourney=editing?(f.journeyDate??''):(s.active?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??'');
   const previousJourney=s.history.filter(t=>t.date<(f.date??day())).sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const currentJourney=editing?(f.journeyDate??''):(s.active&&s.active.start===s.last&&previousJourney?.end===s.last&&!s.fuel.some(x=>x.journeyDate===previousJourney.date&&x.km===s.last)?previousJourney.date:s.active?.date??previousJourney?.date??'');
   const trips=[...new Set([...(s.active?[s.active.date]:[]),...s.history.map(t=>t.date),...(currentJourney?[currentJourney]:[])])];
   return '<form data-form="'+form+'">'+(archive?'<p>Registro antigo: '+esc(f.period??show(f.date))+'. A data e a quilometragem original permanecem como registradas.</p>':field('Data','date','date',f.date??day(),'required')+kmField(editing?'KM deste abastecimento (completo)':'KM real no painel (confirme ou corrija)',f.km??s.last??''))+
     moneyField('Valor do abastecimento','amount',f.amount??0)+field('Quantidade abastecida (litros)','liters','text',f.liters>0?decimalText(f.liters):'','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField(f.literPrice)+
@@ -75,21 +75,26 @@ function go(next){
   if(readOnlyAfterClose){pendingScreen=next;access=null;notice='Jornada encerrada. Entre novamente para continuar.';render();return;}
   mode=next;estimate=null;lookupNumber++;routeNumber++;clearTimeout(lookupTimer);notice='';shareDraft=null;render();document.querySelector('#screen')?.scrollIntoView({block:'start'});
 }
-const routeTotal=t=>Math.round(Object.values(t?.estimates??{}).reduce((sum,l)=>sum+(Number.isFinite(Number(l?.km))&&Number(l.km)>=0?Number(l.km):0),0)*1000)/1000;
-function routeLegs(t,segment,leg){const estimates={...t.estimates};return {...estimates,[segment]:leg};}
-function manualEditLeg(t,key,l){return '<details><summary>Corrigir manualmente</summary><form data-form="edit-leg"><input type="hidden" name="tripDate" value="'+esc(t.date)+'"><input type="hidden" name="legKey" value="'+esc(key)+'">'+field('Origem','from','text',l.from,'required')+field('Destino','to','text',l.to,'required')+field('Distância (km)','distance','text',l.km,'required inputmode="decimal"')+field('Data do trecho','legDate','date',l.date??t.date,'required')+field('Horário (opcional)','legTime','time',l.time??'')+submit('Salvar correção')+'</form></details>';}
+const categoryLabels={uber:'Uber/99',pm:'PM',cacau:'Cacau Park',outros:'Outros'};
+let editId=null,routePreset=null,returnLeg=null;
 function routeHistory(t){
-  const legs=Object.entries(t?.estimates??{});
-  const estimated=routeTotal(t);
-  const end=s.active?.date===t?.date?s.last:t?.end;
-  const measured=t?.start!=null&&end!=null?Math.max(0,end-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key.startsWith('pickup-pm')?'Transporte PM':key.startsWith('pickup-cacau')?'Transporte Cacau':key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+manualEditLeg(t,key,l)+button('Excluir deslocamento','delete-leg:'+esc(key)+':'+esc(t.date),'danger')+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
+ const rows=routeRows(t),voids=routeRows(t,true).filter(l=>l.voidedAt),i=allocationInfo(s,t,periodFuel(t?.date));
+ const active=s.active?.date===t?.date, measured=active&&t?.start!=null?Math.max(0,(s.last??t.start)-t.start):i.distance;
+ return '<section class="card"><h2>Deslocamentos · '+show(t.date)+'</h2><div class="route-totals"><b>'+kmText(routeTotal(t))+' registrados</b><small>Hodômetro: '+kmText(t.start)+' → '+kmText(active?s.last:i.end)+'</small><small>'+ (active?'Mínimo conhecido: '+kmText(Math.max(measured??0,routeTotal(t))):'Intervalo real: '+kmText(measured))+'</small></div>'+
+ (i.conflict?'<p class="route-alert">'+esc(i.conflict)+'</p>':i.confirmed?'<p>Rateio confirmado por KM. Distâncias de rotas são estimativas.</p>':'<p>Rateio a conferir'+(i.distance!=null?' · '+kmText(i.parts.unclassified)+' não classificados':'')+'.</p>')+
+ (i.review?'<p><small>Rateio manual anterior preservado no histórico'+(i.confirmed&&!i.manual?'; nova classificação confirmada.':'; precisa de revisão.')+'</small></p>':'')+
+ rows.map(l=>'<article class="route-entry"><b>'+categoryLabels[l.category]+' · '+kmText(Number(l.km))+'</b><small>'+show(l.date)+(l.time?' · '+esc(l.time):' · horário não informado')+' · '+(l.source==='map'?'Mapa (estimativa)':'Manual / legado')+'</small><p>'+esc(l.from)+' → '+esc(l.to)+'</p><div class="row-actions">'+button('Corrigir manualmente','edit-route:'+esc(l.id)+':'+esc(t.date))+button('Registrar volta','return-route:'+esc(l.id)+':'+esc(t.date))+button('Excluir deslocamento','delete-leg:'+esc(l.id)+':'+esc(t.date),'danger')+'</div></article>').join('')+
+ (!rows.length?'<p>Nenhum deslocamento registrado.</p>':'')+
+ button('Adicionar deslocamento','map:'+esc(t.date),'primary')+
+ (!active&&!i.conflict&&i.distance>0&&!i.confirmed?button('Confirmar todos os trajetos particulares','confirm-routes:'+esc(t.date)):'')+
+ (voids.length?'<details><summary>Excluídos / desconsiderados · '+voids.length+'</summary>'+voids.map(l=>'<p>'+esc(l.id)+' · '+categoryLabels[l.category]+' · '+kmText(Number(l.km))+' · '+esc(l.voidReason??'Excluído')+'</p>').join('')+'</details>':'')+
+ '</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
   const fuel=periodFuel(t.date);
   const cost=tripNumbers(t).uber;
-  const distance=t.start!=null&&s.last!=null?Math.max(0,s.last-t.start):0;
+  const distance=s.active?.date===t.date?(t.start!=null&&s.last!=null?Math.max(0,s.last-t.start):0):intervalInfo(s,t,periodFuel(t.date)).distance??0;
   return '<section class="card"><h2>Rentabilidade da jornada</h2><p>Combustível Uber registrado: '+brl(cost)+'</p><p>Saldo após combustível Uber: '+brl(total-cost)+'</p><p>Ganhos por hora: '+(t.hours>0?brl(total/t.hours):'Informe as horas')+'</p><p>Ganhos por KM medido: '+(distance>0?brl(total/distance):'Aguardando KM real')+'</p><small>Saldo de caixa antes de manutenção e demais custos; não equivale ao lucro líquido.</small></section>';
 }
 function render(){
@@ -127,7 +132,7 @@ let summaryMonth=day().slice(0,7);
 function metric(label,value){return '<div class="metric"><small>'+label+'</small><strong>'+esc(value)+'</strong></div>';}
 function homeStats(t){
  const total=t.digital+t.cash, n=tripNumbers(t), active=s.active?.date===t.date;
- const measured=t.start!=null?(active?Math.max(0,(s.last??t.start)-t.start):t.end==null?null:t.end-t.start):null;
+ const measured=t.start!=null?(active?Math.max(0,(s.last??t.start)-t.start):intervalInfo(s,t,periodFuel(t.date)).distance):null;
  const estimates=routeTotal(t);
  const known=active?Math.max(measured??0,estimates):measured;
  const reserve=monthReserveMap(t.date.slice(0,7)).out[t.date]??{};
@@ -137,48 +142,19 @@ function homeStats(t){
 function suggestions(t){
  const items=[];
  if(!t.hours)items.push({text:'Informe as horas para acompanhar ganhos por hora.',action:'earn',label:'Informar'});
- if(!Object.keys(t.estimates??{}).length)items.push({text:'Registre os deslocamentos para facilitar o rateio de KM.',action:'map',label:'Registrar'});
+ if(!routeRows(t).length)items.push({text:'Registre os deslocamentos para facilitar o rateio de KM.',action:'map',label:'Registrar'});
  if(s.fuel.some(f=>f.journeyDate===t.date&&!(f.liters>0)))items.push({text:'Complete os litros do abastecimento para melhorar o consumo estimado.',action:'fuel',label:'Conferir'});
  if(!items.length)return '';
  return '<section class="panel suggestions"><h2>Sugestões</h2>'+items.slice(0,2).map(x=>'<div class="suggestion"><p>'+esc(x.text)+'</p>'+button(x.label,x.action)+'</div>').join('')+'</section>';
 }
 const allocationKeys=['uber','cacau','pm','outros'];
-function validParts(t,p){
- return Boolean(t&&t.start!=null&&t.end!=null&&t.end>t.start&&p&&allocationKeys.every(k=>Number.isInteger(p[k])&&p[k]>=0)&&allocationKeys.reduce((n,k)=>n+p[k],0)===t.end-t.start);
-}
-function cycleParts(t,fs){
- if(!t||t.start==null||t.end==null)return null;
- const linked=fs.filter(f=>f.journeyDate===t.date&&f.date>t.date&&Number.isFinite(f.km)&&f.km>=t.end).sort((a,b)=>a.km-b.km)[0];
- if(!linked)return null;
- const extra=linked.km-t.end;if(extra<=0)return null;
- const legs=Object.entries(t.estimates??{}).filter(([k])=>k.startsWith('pickup'));
- const p={uber:0,cacau:0,pm:0,outros:0};
- for(const [k,l] of legs){const km=Math.round(Number(l.km));if(!Number.isFinite(km)||km<0)return null;const cat=k.startsWith('pickup-pm')||l.stop==='pm'?'pm':k.startsWith('pickup-cacau')||l.stop==='cacau'?'cacau':'outros';p[cat]+=km;}
- const total=linked.km-t.start; p.uber=total-p.cacau-p.pm-p.outros;
- return p.uber>=0&&legs.length?p:null;
-}
 function suggestedParts(t){
- if(!t||t.start==null||t.end==null||t.end<=t.start)return null;
- const pickups=Object.entries(t.estimates??{}).filter(([k])=>k.startsWith('pickup'));
- if(!pickups.length)return null;
- const p={uber:0,cacau:0,pm:0,outros:0};
- for(const [key,leg] of pickups){const km=Number(leg.km);if(!Number.isFinite(km)||km<0)return null;const category=key.startsWith('pickup-pm')||leg.stop==='pm'?'pm':key.startsWith('pickup-cacau')||leg.stop==='cacau'?'cacau':'outros';p[category]+=Math.round(km);}
- p.uber=t.end-t.start-p.cacau-p.pm-p.outros;
- return validParts(t,p)?p:null;
+ const i=allocationInfo(s,t,periodFuel(t?.date));
+ if(i.conflict||!(i.distance>0))return null;
+ return {...i.parts,uber:Math.round((i.parts.uber+i.parts.unclassified)*1000)/1000};
 }
-function automaticParts(t){
- // Preserve explicit and previously saved valid allocations. Do not silently overwrite historical values.
- if(validParts(t,t?.allocation))return t.allocation;
- return suggestedParts(t);
-}
-function fuelSplit(t,amount,fs=periodFuel(t?.date)){
- const cycle=cycleParts(t,fs),p=cycle??automaticParts(t),d=cycle?Object.values(cycle).reduce((a,b)=>a+b,0):t?.end-t?.start;
- if(!cycle&&!validParts(t,p)||!d)return null;
- const keys=[...allocationKeys], result=Object.fromEntries(keys.map(k=>[k,Math.floor(amount*p[k]/d)]));
- let rest=amount-Object.values(result).reduce((n,v)=>n+v,0);
- for(const k of keys.sort((a,b)=>(amount*p[b]/d-result[b])-(amount*p[a]/d-result[a])))if(rest>0){result[k]++;rest--;}
- return result;
-}
+function automaticParts(t){const i=allocationInfo(s,t,periodFuel(t?.date));return i.conflict?null:i.parts;}
+function fuelSplit(t,amount,fs=periodFuel(t?.date),state=s){return splitAllocation(allocationInfo(state,t,fs),amount);}
 function ariSummary(date=null){
   const current=s.history.filter(t=>date?t.date===date:t.date.startsWith(summaryMonth));
   const days=new Map(current.map(t=>[t.date,t.digital+t.cash]));
@@ -217,7 +193,7 @@ function receiptKey(f){
  const archived=(s.archiveFuel??[]).indexOf(f);if(archived>=0)return 'legado-arquivo-'+(archived+1);
  const regular=s.fuel.indexOf(f);return regular>=0?'legado-abastecimento-'+(s.fuel.length-regular):'legado-sem-id';
 }
-function receiptLine(f){return 'Comprovante '+receiptKey(f)+' · '+(f.period??show(f.date))+' · '+brl(f.amount)+(f.liters>0?' · '+decimalText(f.liters)+' L':'')+(f.literPrice>0?' · R$ '+fuelPriceText(f.literPrice)+'/L':'')+' · '+(f.category??'Finalidade a confirmar')+' · '+(f.method??'Pagamento a confirmar')+' · '+(f.payer??'Pagador a confirmar');}
+function receiptLine(f){return 'Comprovante '+receiptKey(f)+' · '+(f.period??show(f.date))+' · '+brl(f.amount)+(f.liters>0?' · '+decimalText(f.liters)+' L':'')+(f.literPrice>0?' · R$ '+fuelPriceText(f.literPrice)+'/L':'')+(f.journeyDate?' · competência '+show(f.journeyDate):'')+' · '+(f.category??'Finalidade a confirmar')+' · '+(f.method??'Pagamento a confirmar')+' · '+(f.payer??'Pagador a confirmar');}
 function periodSelection(start,end){
  const inPeriod=d=>typeof d==='string'&&d>=start&&d<=end;
  const active=inPeriod(s.active?.date)?s.active:null;
@@ -228,8 +204,8 @@ function periodSelection(start,end){
  return {trips,archived,fuel,partialFuel,active};
 }
 function tripNumbers(t,state=s){
- const fs=periodFuel(t.date,state),fuel=fs.reduce((n,f)=>n+f.amount,0),split=fuelSplit(t,fuel,fs),uber=split?.uber??fs.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0),gross=t.digital+t.cash,cost=t.otherCosts??0;
- return {gross,fuel,uber,cost,base:gross-uber-cost,km:Math.max(0,(t.end??t.start)-t.start)||0,hours:t.hours??0,meirelis:split?split.cacau+split.pm:0,pending:!split&&fuel>0};
+ const fs=periodFuel(t.date,state),fuel=fs.reduce((n,f)=>n+f.amount,0),split=fuelSplit(t,fuel,fs,state),info=allocationInfo(state,t,fs),uber=split?.uber??fs.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0),gross=t.digital+t.cash,cost=t.otherCosts??0;
+ return {gross,fuel,uber,cost,base:gross-uber-cost,km:Math.max(0,info.distance??0),hours:t.hours??0,meirelis:split?split.cacau+split.pm:0,pending:!info.confirmed&&(fuel>0||info.distance>0)||!!info.conflict};
 }
 function monthReserveMap(month,state=s){
  const used={},out={};for(const [k] of reserveDefs)used[k]=0;
@@ -244,7 +220,7 @@ function periodReport(start,end){
  const sums={gross:0,fuel:0,uber:0,cost:0,base:0,km:0,hours:0,meirelis:0,pending:0,maintenance:0,college:0,vehicle:0};
  for(const t of ts){const n=tripNumbers(t);for(const k of Object.keys(n))sums[k]+=Number(n[k]);const r=monthReserveMap(t.date.slice(0,7)).out[t.date]??{};for(const [k] of reserveDefs)sums[k]+=r[k]??0;}
  const reserved=reserveDefs.reduce((n,[k])=>n+sums[k],0), archivedGross=archived.reduce((n,t)=>n+(t.amount??0),0), fuelTotal=fs.reduce((n,f)=>n+f.amount,0);
- return ['M&A DRIVE 360 · '+show(start)+' a '+show(end),'Jornadas detalhadas: '+ts.length,'Faturamento total: '+brl(sums.gross+archivedGross),'Abastecimento total: '+brl(fuelTotal),'KM registrados: '+kmText(sums.km),'Combustível Uber (jornadas detalhadas): '+brl(sums.uber),...(fuelTotal>sums.fuel?['Abastecimentos fora das jornadas detalhadas: '+brl(fuelTotal-sums.fuel)+' (não incluídos no lucro detalhado)']:[]),'Parcela Meirelis estimada: '+brl(sums.meirelis),'Lucro operacional detalhado: '+brl(sums.base),...reserveDefs.filter(([k])=>sums[k]>0).map(([k,label])=>'Reserva '+label+': '+brl(sums[k])),'Lucro disponível detalhado: '+brl(sums.base-reserved),...(sums.hours>0&&ts.every(t=>t.hours>0)?['Lucro/h: '+brl(Math.round(sums.base/sums.hours))]:[]),...(sums.pending?['Jornadas com rateio pendente: '+sums.pending]:[]),...(archived.length?['Histórico antigo sem detalhamento: '+brl(archivedGross)+' (fora do lucro calculado)']:[]),...(active?['Jornada em andamento fora do fechamento: '+show(active.date)+' · Ganhos '+brl(active.digital+active.cash)+' · Abastecimento '+brl(partialFuel.reduce((n,f)=>n+f.amount,0))]:[]),'Resumo gerencial: não relançar despesas já conciliadas.'];
+ return ['M&A DRIVE 360 · '+show(start)+' a '+show(end),'Jornadas detalhadas: '+ts.length,'Faturamento total: '+brl(sums.gross+archivedGross),'Abastecimento total: '+brl(fuelTotal),'Pagamentos por data real no período: '+brl(allFuel().filter(f=>f.date>=start&&f.date<=end).reduce((n,f)=>n+f.amount,0))+' (mesmos comprovantes, não somar ao rateio)','KM registrados: '+kmText(sums.km),'Combustível Uber (jornadas detalhadas): '+brl(sums.uber),...(fuelTotal>sums.fuel?['Abastecimentos fora das jornadas detalhadas: '+brl(fuelTotal-sums.fuel)+' (não incluídos no lucro detalhado)']:[]),'Parcela Meirelis estimada: '+brl(sums.meirelis),'Lucro operacional detalhado: '+brl(sums.base),...reserveDefs.filter(([k])=>sums[k]>0).map(([k,label])=>'Reserva '+label+': '+brl(sums[k])),'Lucro disponível detalhado: '+brl(sums.base-reserved),...(sums.hours>0&&ts.every(t=>t.hours>0)?['Lucro/h: '+brl(Math.round(sums.base/sums.hours))]:[]),...(sums.pending?['Jornadas com rateio pendente: '+sums.pending]:[]),...(archived.length?['Histórico antigo sem detalhamento: '+brl(archivedGross)+' (fora do lucro calculado)']:[]),...(active?['Jornada em andamento fora do fechamento: '+show(active.date)+' · Ganhos '+brl(active.digital+active.cash)+' · Abastecimento '+brl(partialFuel.reduce((n,f)=>n+f.amount,0))]:[]),'Resumo gerencial: não relançar despesas já conciliadas.'];
 }
 function shiftDay(date,n){const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 function consumptionWindow(end,n){
@@ -271,14 +247,14 @@ function rateioData(date){
  const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
  const other=fuel.reduce((n,f)=>n+f.amount,0)-uber-cacau;
  const costs=t?.otherCosts??0;
- const cycle=cycleParts(t,fuel),parts=cycle??automaticParts(t), distance=cycle?Object.values(cycle).reduce((a,b)=>a+b,0):t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
- const split=fuelSplit(t,fuelTotal);
+ const info=allocationInfo(s,t,fuel),parts=info.parts,distance=info.distance??0,fuelTotal=uber+cacau+other;
+ const split=fuelSplit(t,fuelTotal,fuel);
  const liters=fuel.reduce((n,f)=>n+(Number(f.liters)||0),0), complete=fuel.length>0&&fuel.every(f=>Number(f.liters)>0);
  const optional=t?.optionalReserves??{}, base=total-(split?split.uber:uber)-costs;
  const capped=monthReserveMap(date.slice(0,7)).out[date]??{}; const reserve=capped.maintenance??0,college=capped.college??0,vehicle=capped.vehicle??0;
  const net=base-reserve-college-vehicle;
  const pct=n=>total?(100*n/total).toFixed(1).replace('.',',')+'%':'—';
- return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99 (por diferença): '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros)]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: '+brl(Math.round(fuelTotal/distance))]:[]),...(liters>0?['Litros abastecidos: '+decimalText(liters,2)+(complete?'':' (parcial; faltam dados)')]:[]),...(complete&&distance>0?['Consumo aparente Grand Siena 1.0 2020: '+decimalText(distance/liters,2)+' km/l (estimativa; não mede consumo real do tanque)']:[!fuel.length?'Consumo km/l: sem abastecimentos registrados.':complete?'Consumo km/l: aguarda quilometragem final real.':'Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),split?(validParts(t,t?.allocation)?'Rateio por KM salvo; custo proporcional estimado.':'Rateio por KM estimado; conferir deslocamentos.'):'Rateio por KM pendente; valores conforme lançamento.','Outros custos: '+(t?.otherCosts==null?'não informados (R$ 0,00 na estimativa)':brl(costs)),'Lucro antes das reservas: '+brl(base),...dailyMetrics(t,fuel,split,base,total),...(reserve?['Reserva manutenção: '+brl(reserve)+' · '+(optional.maintenanceRate??10)+'% do lucro']:[]),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
+ return ['M&A DRIVE 360 · '+show(date),'Faturamento: '+brl(total),'KM total rodado: '+(distance>0?kmText(distance):'a confirmar'),...(parts?['KM Uber/99'+(info.confirmed?' (conciliados)':' (registrados)')+': '+kmText(parts.uber),'KM Cacau: '+kmText(parts.cacau),'KM PM: '+kmText(parts.pm),'KM outros: '+kmText(parts.outros),...(!info.confirmed?['KM não classificados: '+kmText(parts.unclassified)]:[])]:[]),'Abastecimento total: '+brl(fuelTotal),'Abastecimento Uber: '+brl(split?split.uber:uber),'Abastecimento outros: '+brl(split?fuelTotal-split.uber:cacau+other),...(split?['Parcela Meirelis (Cacau + PM): '+brl(split.cacau+split.pm),'Custo médio abastecido/km: R$ '+decimalText(fuelTotal/100/distance,5),'Rateio detalhado: Uber '+brl(split.uber)+' | PM '+brl(split.pm)+' | Cacau '+brl(split.cacau)+' | Outros '+brl(split.outros)]:[]),...(liters>0?['Litros abastecidos: '+decimalText(liters,2)+(complete?'':' (parcial; faltam dados)')]:[]),...(complete&&distance>0?['Consumo aparente Grand Siena 1.0 2020: '+decimalText(distance/liters,2)+' km/l (estimativa; não mede consumo real do tanque)']:[!fuel.length?'Consumo km/l: sem abastecimentos registrados.':complete?'Consumo km/l: aguarda quilometragem final real.':'Consumo km/l: informe litros ou preço por litro em todos os abastecimentos.']),info.conflict?'Rateio bloqueado: '+info.conflict:split?(info.manual?'Rateio por KM salvo; custo proporcional estimado.'+(info.review?' Atenção: registros históricos divergentes; revisar.':''):'Rateio confirmado por KM; custo proporcional estimado.'):'Rateio pendente; custos provisórios conforme finalidade do comprovante.','Outros custos: '+(t?.otherCosts==null?'não informados (R$ 0,00 na estimativa)':brl(costs)),'Lucro antes das reservas: '+brl(base),...dailyMetrics(t,fuel,split,base,total),...(reserve?['Reserva manutenção: '+brl(reserve)+' · '+(optional.maintenanceRate??10)+'% do lucro']:[]),...(college?['Reserva faculdade: '+brl(college)]:[]),...(vehicle?['Reserva financiamento veículo: '+brl(vehicle)]:[]),'Lucro disponível: '+brl(net)+' · '+pct(net),split?'Saldo Uber após custo proporcional estimado e reserva; não equivale ao saldo de caixa.':'Saldo após abastecimento Uber registrado e reserva; rateio pendente.'];
 }
 function reserveOptions(t){
  if(!t)return '';
@@ -334,8 +310,10 @@ function reportDate(date){
    if(t.credited!=null)lines.push('Repasse bancário informado: '+brl(t.credited));
    else lines.push('Repasse bancário: a conciliar');
    if(t.receivable!=null)lines.push('A receber: '+brl(t.receivable));
-   const routes=Object.entries(t.estimates??{});
-   if(routes.length)lines.push(...routes.map(([key,l])=>'Deslocamento '+(key==='pickup-pm'?'PM':key==='pickup-cacau'?'Cacau':key==='pickup'?'Meirelis':key==='first'?'primeira corrida':'última corrida')+': '+kmText(l.km)+' estimados'));
+   const routes=routeRows(t),i=intervalInfo(s,t,periodFuel(date));
+   lines.push('Intervalo INTERVALO-'+date+': '+kmText(t.start)+' → '+kmText(i.end)+(i.receipt?' · fechamento pelo comprovante de '+show(i.receipt.date):' · referência da jornada (sem comprovante de fechamento)'));
+   if(routes.length)lines.push(...routes.map(l=>'Deslocamento '+l.id+' · '+categoryLabels[l.category]+' · '+show(l.date)+' '+(l.time||'horário não informado')+' · '+kmText(Number(l.km))+' · '+(l.source==='map'?'mapa (estimativa)':'manual/legado')+' · '+(l.from??'origem não informada')+' → '+(l.to??'destino não informado')));
+   const ignored=routeRows(t,true).filter(l=>l.voidedAt);if(ignored.length)lines.push('Deslocamentos desconsiderados: '+ignored.map(l=>l.id).join(', ')+' (não somados)');
  }else lines.splice(1,0,'Status: histórico antigo sem detalhamento');
  return lines;
 }
@@ -355,10 +333,11 @@ function shortDay(date,financial=false){
   if(n.cost>0)lines.push('Outros custos: '+brl(n.cost));
   if(reserved>0)lines.push('Reservas: '+brl(reserved)+' ('+reserveDefs.filter(([k])=>reserves[k]>0).map(([k,label])=>label+' '+brl(reserves[k])).join(' · ')+')');
   lines.push('Saldo disponível estimado: '+brl(n.base-reserved));
-  const km=t.start!=null&&t.end!=null?t.end-t.start:null;
-  const partial=active&&t.start!=null?Math.max(0,(s.last??t.start)-t.start,Object.values(t.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0)):null;
+  const km=intervalInfo(s,t,fs).distance;
+  const partial=active&&t.start!=null?Math.max(0,(s.last??t.start)-t.start,routeTotal(t)):null;
   const distance=km??partial;
   lines.push('KM: '+(distance==null?'a confirmar':kmText(distance)+(active?' parciais':''))+(t.hours>0?' · '+decimalText(t.hours,2)+' h':'')+(km>0&&liters>0&&fs.every(f=>f.liters>0)?' · '+decimalText(km/liters,2)+' km/L est.':''));
+  const i=allocationInfo(s,t,fs); if(i.confirmed)lines.push('KM por categoria: Uber '+decimalText(i.parts.uber)+' · PM '+decimalText(i.parts.pm)+' · Cacau '+decimalText(i.parts.cacau)+(i.parts.outros?' · Outros '+decimalText(i.parts.outros):''));
   lines.push('Meta: '+Math.round(gross/goals(date).base*100)+'%'+(n.pending?' · Rateio pendente':''));
   if(financial)lines.push('Repasse: '+(t.credited==null?'a conciliar':brl(t.credited))+(t.receivable!=null?' · A receber '+brl(t.receivable):''));
  }
@@ -423,7 +402,7 @@ function dailyPanel(){
  const t=selected(),legacy=(s.archive??[]).find(x=>x.date===target);if(!t&&!legacy)return '';
  const lines=reportDate(target);
  return '<section class="card report-hero"><pre style="font:inherit;line-height:1.6">'+esc(styledReport(shortDay(target)))+'</pre></section>'+shareButtons(target)+'<details class="report-detail"><summary>Relatório completo</summary><pre id="rateio-text">'+esc(styledReport(lines))+'</pre>'+button('Copiar detalhado','copy')+'</details>'+
- '<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(target))+'</div>'+(readOnlyAfterClose?'':reserveOptions(t))+(t?'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Registrar deslocamento','map:'+esc(target))+'</details>':'')+
+ '<div class="actions">'+button('Corrigir ganhos','correct-earnings:'+esc(target))+'</div>'+(readOnlyAfterClose?'':reserveOptions(t))+(t?'<details><summary>Ajustes de KM e deslocamentos</summary>'+button('Conferir rateio KM','allocate:'+esc(target))+button('Adicionar / corrigir / excluir deslocamentos','map:'+esc(target))+'</details>':'')+
  (periodFuel(target).length?'<details><summary>Abastecimentos vinculados</summary>'+periodFuel(target).map(fuelHistoryRow).join('')+'</details>':'');
 }
 function rateioScreen(){
@@ -469,7 +448,7 @@ function screen(){
     case 'report':
       return wrap('Resumo da jornada',dailyPanel()||'<p>Jornada não encontrada.</p>');
     case 'allocate':
-      return wrap('Rateio em quilômetros','<p>O rateio salvo tem prioridade. A sugestão automática separa o transporte de Meirelis; confira os valores antes de salvar.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0"')).join('')+button('Calcular sugestão','auto-km')+'<p id="km-auto-result" role="status"></p>'+submit()+'</form>'+reserveOptions(selected()));
+      return wrap('Rateio em quilômetros','<p>Confira o intervalo real. Salvar confirma todos os quilômetros; o rateio anterior permanece até ser revisado.</p><pre>'+esc(rateioData(target).join('\n'))+'</pre>'+'<form data-form="allocate">'+Object.entries({uber:'Uber / 99',cacau:'Cacau',pm:'PM',outros:'Outros'}).map(([k,label])=>field(label,k,'number',automaticParts(selected())?.[k]??0,'required min="0" step="0.001"')).join('')+button('Calcular sugestão','auto-km')+'<p id="km-auto-result" role="status"></p>'+submit()+'</form>'+reserveOptions(selected()));
     case 'map':return mapScreen();
     case 'maintenance':return maintenanceScreen();
     default:return '';
@@ -491,98 +470,68 @@ function maintenanceScreen(){
   '<details><summary>Histórico de manutenção</summary>'+rows.map(r=>'<p>'+show(r.date)+' · '+esc(r.item)+' · '+kmText(r.km)+'</p>').join('')+'</details>');
 }
 function mapScreen(){
-  const trip=selected(),existing=trip?.estimates?.[segment];
-  const fixedStop=segment==='pickup-pm'?'pm':segment==='pickup-cacau'?'cacau':null;
-  const stop=fixedStop??existing?.stop??trip?.estimates?.['pickup-pm']?.stop??trip?.estimates?.['pickup-cacau']?.stop??'';
-  const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
-  const street=segment.startsWith('pickup')?'Rua onde Meirelis embarcou':segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
-  const extra=trip?'<details><summary>Adicionar outro trecho independente</summary><form data-form="extra-leg">'+field('Data','legDate','date',day(),'required')+field('Hora','legTime','time','','required')+'<label>Categoria<select name="category"><option value="pm">PM</option><option value="cacau">Cacau</option></select></label>'+field('Origem','from','text','','required')+field('Destino','to','text','','required')+field('Distância consultada (km)','distance','text','','required inputmode="decimal" placeholder="Ex.: 12,5"')+submit('Salvar trecho independente')+'</form></details>':'';
-  return wrap('Estimar KM por endereço','<label>Jornada do deslocamento<select name="routeJourney">'+option('','Consulta avulsa')+allTrips().map(t=>'<option value="'+esc(t.date)+'" '+(t.date===target?'selected':'')+'>'+show(t.date)+(t.date===s.active?.date?' · Em andamento':'')+'</option>').join('')+'</select></label>'+
-    '<div class="actions">'+button('Transporte PM','pickup-pm',segment==='pickup-pm'?'primary':'')+button('Transporte Cacau','pickup-cacau',segment==='pickup-cacau'?'primary':'')+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
-    (trip?'<p><b>Total de deslocamentos salvos: '+kmText(routeTotal(trip))+'</b></p>':'<p>Consulta avulsa: selecione uma jornada para salvar e somar os quilômetros.</p>')+
-    '<form data-form="route"><label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+'<option value="cacau" '+(stop==='cacau'?'selected':'')+(fixedStop==='pm'?' disabled':'')+'>Cacau Park</option><option value="pm" '+(stop==='pm'?'selected':'')+(fixedStop==='cacau'?' disabled':'')+'>PM · CPI-7</option></select></label>'+
-    field(street,'street','search',existing?(segment==='first'?existing.to:existing.from):'','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
-    '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+
-    '<div id="route-result" aria-live="polite">'+(existing?'<p>Trecho salvo: '+kmText(Number(existing.km))+' · '+esc(existing.from)+' → '+esc(existing.to)+'</p>':'')+'</div>'+
-    (trip?field('Distância a confirmar (km)','manualKm','text','','inputmode="decimal" autocomplete="off" placeholder="Preenchida pelo mapa, ou informe manualmente"')+
-      '<small>Se o mapa não responder, consulte a distância e digite o valor acima. '+(existing?'A confirmação atualiza este trecho, sem duplicar.':'A confirmação adiciona o trecho ao total da jornada.')+'</small><p id="route-preview" aria-live="polite"></p><button type="button" class="primary" data-action="save-route" disabled>'+(existing?'Confirmar e atualizar trecho':'Confirmar pontos e salvar')+'</button>':'')+'</form>'+
-    extra+(trip?routeHistory(trip):''));
+ const t=selected(),old=t?.estimates?.[editId],draft=old??returnLeg??{},cat=(old?categoryOf(editId,old):draft.category??routePreset?.category??'pm');
+ const from=draft.from??routePreset?.from??'',to=draft.to??routePreset?.to??'';
+ return wrap(editId?'Corrigir deslocamento':'Deslocamentos','<label>Jornada / intervalo de combustível<select name="routeJourney">'+option('','Selecione')+allTrips().map(x=>'<option value="'+esc(x.date)+'" '+(x.date===target?'selected':'')+'>'+show(x.date)+(s.active?.date===x.date?' · aberta':' · anterior')+'</option>').join('')+'</select></label>'+
+ (t?'<form data-form="route"><h3>'+(editId?'Corrigir registro existente':'Adicionar deslocamento')+'</h3>'+
+ '<div class="actions">'+button('PM','preset:pm')+button('Cacau','preset:cacau')+button('Primeira corrida','preset:first')+button('Última corrida','preset:last')+'</div>'+
+ '<label>Categoria<select name="category">'+Object.entries(categoryLabels).map(([k,v])=>'<option value="'+k+'" '+(k===cat?'selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+ field('Data real do trajeto','legDate','date',draft.date??day(),'required')+field('Hora (se conhecida)','legTime','time',draft.time??'')+
+ field('Origem','from','search',from,'required list="route-favorites" autocomplete="off" maxlength="160" placeholder="Rua e número ou favorito"')+button('Pesquisar origem','search:from')+
+ field('Destino','to','search',to,'required list="route-favorites" autocomplete="off" maxlength="160" placeholder="Rua e número ou favorito"')+button('Pesquisar destino','search:to')+
+ '<datalist id="route-favorites"><option value="PM · CPI-7"><option value="Cacau Park"><option value="Shopping Cidade, Sorocaba"></datalist>'+button('Inverter origem e destino','invert-route')+
+ '<div id="address-results" aria-live="polite"></div>'+button('Buscar também por CEP','wide')+submit('Calcular distância')+
+ '<div id="route-result" aria-live="polite"></div>'+field('Distância (km)','manualKm','text',old?.km??'','inputmode="decimal" autocomplete="off" placeholder="Ex.: 12,5"')+
+ '<small>Mapa: estimativa rodoviária. Também é possível digitar o KM sem consultar o mapa.</small><p id="route-preview" aria-live="polite"></p><button type="button" class="primary" data-action="save-route">'+(editId?'Confirmar correção':'Confirmar e salvar deslocamento')+'</button>'+
+ (editId?button('Cancelar correção','map:'+esc(t.date)):'')+'</form>'+routeHistory(t):'<p>Selecione uma jornada para registrar.</p>'));
 }
-let lookupTimer, lookupNumber=0, routeNumber=0, candidates=[], picked=null;
-function routeDistance(raw){
-  const value=String(raw??'').trim().replace(',','.');
-  const km=Number(value);
-  return /^\d+(\.\d+)?$/.test(value)&&Number.isFinite(km)&&km>0?km:null;
-}
+let lookupTimer,lookupNumber=0,routeNumber=0,candidates=[],picked=null,lookupField='from';
+function routeDistance(raw){const v=String(raw??'').trim().replace(',','.');return /^\d+(\.\d{1,3})?$/.test(v)&&Number(v)>0?Number(v):null;}
 function routeContext(form){
-  const stop=form?.elements?.stop?.value,street=form?.elements?.street?.value?.trim()??'';
-  if(!street||!['pm','cacau'].includes(stop)||segment==='pickup-pm'&&stop!=='pm'||segment==='pickup-cacau'&&stop!=='cacau')return null;
-  return {target,segment,stop,street};
+ const from=form?.elements?.from?.value?.trim()??'',to=form?.elements?.to?.value?.trim()??'';
+ return from&&to?{target,from,to}:null;
 }
-function sameRoute(a,b){return !!a&&!!b&&['target','segment','stop','street'].every(k=>a[k]===b[k]);}
+function sameRoute(a,b){return !!a&&!!b&&['target','from','to'].every(k=>a[k]===b[k]);}
 function routeDraft(form){
-  const ctx=routeContext(form),km=routeDistance(form?.elements?.manualKm?.value);
-  if(!ctx||km===null)return null;
-  if(sameRoute(estimate?.context,ctx)&&estimate.leg.km===km)return estimate.leg;
-  const place=ctx.stop==='cacau'?'Cacau Park':'PM · CPI-7';
-  return {km,stop:ctx.stop,from:ctx.segment==='first'?place:ctx.street,to:ctx.segment==='first'?ctx.street:place,source:'manual'};
+ const ctx=routeContext(form),km=routeDistance(form?.elements?.manualKm?.value);if(!ctx||km===null)return null;
+ const auto=sameRoute(estimate?.context,ctx)&&estimate.km===km;
+ return {from:ctx.from,to:ctx.to,km,source:auto?'map':'manual',category:form.elements.category.value,date:form.elements.legDate.value,time:form.elements.legTime.value,editing:!!editId};
 }
 function updateRoutePreview(form=root.querySelector('[data-form="route"]')){
-  const node=form?.querySelector('#route-preview'),save=form?.querySelector('[data-action="save-route"]');
-  if(!node||!save)return;
-  const t=selected(),leg=routeDraft(form);
-  save.disabled=!t||!leg;
-  if(!t||!leg){node.textContent='Preencha o endereço e calcule ou informe a distância para confirmar.';return;}
-  const total=routeTotal({...t,estimates:routeLegs(t,segment,leg)});
-  node.textContent=(leg.source==='manual'?'Distância manual: ':'Distância calculada: ')+kmText(leg.km)+' · Total após salvar: '+kmText(total)+(t.estimates?.[segment]?' (substitui o trecho anterior).':'.');
+ const node=form?.querySelector('#route-preview'),save=form?.querySelector('[data-action="save-route"]'),t=selected(),l=routeDraft(form);
+ if(!node||!save)return;
+ if(!t||!l){node.textContent='Preencha origem, destino, data e distância para confirmar.';return;}
+ const total=Math.round((routeTotal(t)-(editId?Number(t.estimates?.[editId]?.km??0):0)+l.km)*1000)/1000;
+ node.textContent='Total após salvar: '+kmText(total)+(editId?' · substitui somente este registro.':' · novo registro independente.');
 }
 function resetRoute(form,clearAddress=false){
-  estimate=null;routeNumber++;
-  if(form?.elements?.manualKm)form.elements.manualKm.value='';
-  form?.querySelector('#route-result')?.replaceChildren();
-  const calc=form?.querySelector('button[type="submit"]');if(calc){calc.disabled=false;calc.textContent='Calcular distância';}
-  if(clearAddress){picked=null;lookupNumber++;clearTimeout(lookupTimer);form?.querySelector('#address-results')?.replaceChildren();}
-  updateRoutePreview(form);
+ estimate=null;routeNumber++;
+ if(form?.elements?.manualKm)form.elements.manualKm.value='';
+ form?.querySelector('#route-result')?.replaceChildren();
+ if(clearAddress){picked=null;lookupNumber++;clearTimeout(lookupTimer);form?.querySelector('#address-results')?.replaceChildren();}
+ const calc=form?.querySelector('button[type="submit"]');if(calc){calc.disabled=false;calc.textContent='Calcular distância';}
+ updateRoutePreview(form);
 }
+function favorite(v){const x=v.toLowerCase().trim();if(/^cacau park$/.test(x))return 'cacau';if(/^(pm|pm · cpi-7|cpi-7)$/.test(x))return 'pm';return null;}
 async function calculateRoute(form){
-  const ctx=routeContext(form),result=form?.querySelector('#route-result'),calc=form?.querySelector('button[type="submit"]');
-  if(!ctx||!result){form?.reportValidity();return;}
-  resetRoute(form);
-  const request=++routeNumber;
-  if(calc){calc.disabled=true;calc.textContent='Calculando…';}
-  result.textContent='Calculando a rota… Você também pode informar a distância manualmente.';
-  try{
-    let found=await api.maps('route',{stop:ctx.stop,segment:ctx.segment.startsWith('pickup')?'last':ctx.segment,query:ctx.street,choice:picked});
-    if(Array.isArray(found)&&found.length===1)found=found[0];
-    if(request!==routeNumber||!result.isConnected||!sameRoute(ctx,routeContext(form)))return;
-    const km=routeDistance(found?.km);
-    if(km===null||!found?.from||!found?.to)throw Error('O mapa não retornou uma distância válida.');
-    const leg={...found,km,stop:ctx.stop,source:'map'};
-    estimate={context:ctx,leg};
-    if(form.elements.manualKm)form.elements.manualKm.value=String(km).replace('.',',');
-    result.innerHTML='<p><b>'+kmText(km)+' estimados</b></p><p>'+esc(leg.from)+' → '+esc(leg.to)+'</p>';
-    updateRoutePreview(form);
-  }catch(error){
-    if(request===routeNumber&&result.isConnected){
-      result.textContent=(error.message||'Não foi possível consultar o mapa.')+' Informe a distância manualmente ou tente novamente.';
-      updateRoutePreview(form);
-    }
-  }finally{
-    if(request===routeNumber&&calc?.isConnected){calc.disabled=false;calc.textContent='Calcular distância';}
-  }
+ const ctx=routeContext(form),result=form?.querySelector('#route-result'),calc=form?.querySelector('button[type="submit"]');
+ if(!result)return;if(!ctx){result.textContent='Preencha a origem e o destino.';return;}
+ const fromStop=favorite(ctx.from),toStop=favorite(ctx.to),stop=fromStop??toStop;
+ if(!stop||fromStop&&toStop){result.innerHTML='Consulte a rota rodoviária e informe o KM manualmente: <a target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin='+encodeURIComponent(ctx.from)+'&destination='+encodeURIComponent(ctx.to)+'">Abrir rota no Google Maps</a>';return;}
+ const request=++routeNumber;calc.disabled=true;calc.textContent='Calculando…';result.textContent='Consultando rota…';
+ try{
+ let f=await api.maps('route',{stop,segment:fromStop?'first':'last',query:fromStop?ctx.to:ctx.from,choice:picked});
+ if(Array.isArray(f)&&f.length===1)f=f[0];if(request!==routeNumber||!result.isConnected||!sameRoute(ctx,routeContext(form)))return;
+ const km=Math.round(Number(f?.km)*1000)/1000;if(!(km>0)||!Number.isFinite(km))throw Error('Distância não encontrada.');
+ estimate={context:ctx,km};form.elements.manualKm.value=String(km).replace('.',',');result.textContent=kmText(km)+' estimados · '+(f.from??ctx.from)+' → '+(f.to??ctx.to);updateRoutePreview(form);
+ }catch(error){if(request===routeNumber&&result.isConnected)result.textContent=(error.message??'Mapa indisponível.')+' Informe o KM manualmente.';}
+ finally{if(request===routeNumber&&calc.isConnected){calc.disabled=false;calc.textContent='Calcular distância';}}
 }
 async function lookup(broad=false){
-  const input=document.querySelector('[name=street]');
-  if(!input||input.value.trim().length<4)return;
-  const request=++lookupNumber;
-  const result=document.querySelector('#address-results');
-  result.textContent='Buscando em Sorocaba…';
-  try{
-    const data=await api.maps('suggest',{query:input.value.trim(),broad});
-    if(request!==lookupNumber||!result.isConnected)return;
-    candidates=Array.isArray(data?.results)?data.results:[];
-    result.innerHTML=candidates.length?candidates.map((row,i)=>button(esc(row.label)+' · '+esc(row.source),'pick:'+i)).join(''):'Nenhum resultado. Tente bairro, CEP ou ponto próximo.';
-  }catch(error){if(request===lookupNumber&&result.isConnected)result.textContent=error.message;}
+ const form=root.querySelector('[data-form="route"]'),input=form?.elements[lookupField],result=form?.querySelector('#address-results');
+ if(!input||input.value.trim().length<3||!result)return;
+ const request=++lookupNumber;result.textContent='Pesquisando endereço…';
+ try{const data=await api.maps('suggest',{query:input.value.trim(),broad});if(request!==lookupNumber||!result.isConnected)return;candidates=Array.isArray(data?.results)?data.results:[];result.innerHTML=candidates.length?candidates.map((r,i)=>button(esc(r.label)+' · '+esc(r.source),'pick:'+i)).join(''):'Nenhum endereço encontrado; informe manualmente.';}catch(e){if(request===lookupNumber&&result.isConnected)result.textContent=e.message;}
 }
 async function persist(next,after='home',recalculate=true){
   // Keep user-confirmed rateios intact; report suggestions are derived without rewriting history.
@@ -615,26 +564,14 @@ root.addEventListener('focusout',e=>{
 root.addEventListener('input',e=>{
   if(['fuel','correct-fuel'].includes(e.target.form?.dataset.form)&&['amount','liters','literPrice','km','date'].includes(e.target.name))updateFuelPreview(e.target.form);
   if(e.target.id==='rateio-percent'){document.querySelector('#rateio-text').textContent=rateioData(target).join('\n');return;}
-  const routeForm=e.target.form;
-  if(routeForm?.dataset.form==='route'){
-    if(e.target.name==='street'){
-      resetRoute(routeForm,true);
-      lookupTimer=setTimeout(()=>void lookup(),650);
-    }else if(e.target.name==='stop'){
-      resetRoute(routeForm);
-      if(routeContext(routeForm)&&picked)void calculateRoute(routeForm);
-    }else if(e.target.name==='manualKm'){
-      if(!sameRoute(estimate?.context,routeContext(routeForm))||routeDistance(e.target.value)!==estimate?.leg?.km){
-        estimate=null;routeNumber++;
-        routeForm.querySelector('#route-result').textContent='Distância informada manualmente.';
-        const calc=routeForm.querySelector('button[type="submit"]');if(calc){calc.disabled=false;calc.textContent='Calcular distância';}
-      }
-      updateRoutePreview(routeForm);
-    }
-  }
+  const form=e.target.form;
+ if(form?.dataset.form==='route'){
+  if(['from','to'].includes(e.target.name)){resetRoute(form,true);}
+  else if(e.target.name==='manualKm'){if(routeDistance(e.target.value)!==estimate?.km){estimate=null;routeNumber++;const calc=form.querySelector('button[type="submit"]');if(calc){calc.disabled=false;calc.textContent='Calcular distância';}}updateRoutePreview(form);}
+ }
 });
 root.addEventListener('change',async e=>{
-  if(e.target.name==='routeJourney'){target=e.target.value||null;picked=null;go('map');return;}
+  if(e.target.name==='routeJourney'){target=e.target.value||null;editId=null;routePreset=null;returnLeg=null;picked=null;go('map');return;}
   if(e.target.name==='rateioDate'){target=e.target.value;render();return;}
   if(e.target.name==='summaryMonth'){summaryMonth=e.target.value;render();return;}
   if(e.target.name!=='photo'||!e.target.files[0])return;
@@ -685,7 +622,7 @@ root.addEventListener('click',async e=>{
       const p=suggestedParts(t);
       if(!p){if(result)result.textContent='Registre a origem de Meirelis e confira se a distância cabe no KM real. Você também pode preencher o rateio manualmente.';return;}
       for(const k of allocationKeys)form.elements[k].value=p[k];
-      result.textContent='Sugestão: apenas o transporte de Meirelis é separado. Primeira e última corrida permanecem no total Uber por diferença. Confira os demais deslocamentos e salve para confirmar.';
+      result.textContent='Sugestão: o restante fica na Uber/99 somente após confirmar que todos os trajetos particulares foram registrados.';
       return;
     }
     if(action==='rateio'){target=arg??todayTrip()?.date??null;go('rateio');return;}
@@ -710,33 +647,40 @@ root.addEventListener('click',async e=>{
       targetFuel=arg;fuelSnapshot=JSON.stringify(entry.record);go('correct-fuel');return;
     }
     if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
-    if(action==='map'){target=arg??todayTrip()?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??null;segment='pickup-pm';picked=null;go('map');return;}
+    if(action==='map'){target=arg??todayTrip()?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??null;editId=null;routePreset=null;returnLeg=null;picked=null;go('map');return;}
     if(action==='delete-leg'){
- const t=allTrips().find(x=>x.date===arg2),leg=t?.estimates?.[arg];if(!leg)throw Error('Deslocamento não encontrado.');
- if(!confirm('Excluir este deslocamento de '+kmText(leg.km)+'?'))return;
- const estimates={...t.estimates};delete estimates[arg];target=t.date;busy=true;
- try{await persist(changeTrip(s,t.date,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');}finally{busy=false;}return;
- }
- if(action==='edit-route'){if(!['pickup','pickup-pm','pickup-cacau','first','last'].includes(arg))throw Error('Trecho inválido.');target=arg2;segment=arg;picked=null;go('map');return;}
-    if(action==='first'||action==='last'||action==='pickup'||action==='pickup-pm'||action==='pickup-cacau'){segment=action;picked=null;go('map');return;}
-    if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
-    if(action==='pick'){
-      picked=candidates[Number(arg)];
-      const form=root.querySelector('[data-form="route"]');
-      if(picked&&form){form.elements.street.value=picked.label;lookupNumber++;clearTimeout(lookupTimer);resetRoute(form);form.querySelector('#address-results').replaceChildren();if(routeContext(form))void calculateRoute(form);}
-      return;
+      const t=allTrips().find(x=>x.date===arg2),l=t?.estimates?.[arg];if(!l||l.voidedAt)throw Error('Deslocamento não encontrado.');
+      if(!confirm('Excluir somente este deslocamento de '+kmText(Number(l.km))+'? O hodômetro não será alterado.'))return;
+      busy=true;target=t.date;editId=null;returnLeg=null;routePreset=null;try{await persist(deleteLeg(s,t.date,arg),'map');}finally{busy=false;}return;
     }
+    if(action==='confirm-routes'){
+      if(!confirm('Confirma que TODOS os trajetos particulares do intervalo foram registrados? O restante será Uber/99.'))return;
+      busy=true;target=arg;try{await persist(confirmLegs(s,arg),'map');}finally{busy=false;}return;
+    }
+    if(action==='edit-route'||action==='return-route'){
+      const t=allTrips().find(x=>x.date===arg2),l=t?.estimates?.[arg];if(!l||l.voidedAt)throw Error('Deslocamento não encontrado.');
+      target=arg2;editId=action==='edit-route'?arg:null;returnLeg=action==='return-route'?{category:categoryOf(arg,l),from:l.to,to:l.from,date:day(),time:''}:null;routePreset=null;picked=null;go('map');return;
+    }
+    if(action==='preset'){
+      const form=root.querySelector('[data-form="route"]');if(!form)return;
+      const cat=arg==='pm'?'pm':arg==='cacau'?'cacau':'uber';
+      form.elements.category.value=cat;
+      if(cat==='pm'||cat==='cacau')form.elements.to.value=cat==='pm'?'PM · CPI-7':'Cacau Park';
+      else {form.elements.from.value='';form.elements.to.value='';}
+      resetRoute(form,true);return;
+    }
+    if(action==='invert-route'){const form=root.querySelector('[data-form="route"]');if(form){[form.elements.from.value,form.elements.to.value]=[form.elements.to.value,form.elements.from.value];resetRoute(form,true);}return;}
+    if(action==='search'){lookupField=arg==='to'?'to':'from';await lookup();return;}
+    if(action==='wide'){await lookup(true);return;}
+    if(action==='pick'){picked=candidates[Number(arg)];const form=root.querySelector('[data-form="route"]');if(picked&&form){const row=picked;form.elements[lookupField].value=row.label;resetRoute(form,true);picked=row;}return;}
     if(action==='save-route'){
       const form=root.querySelector('[data-form="route"]'),trip=selected(),leg=routeDraft(form);
-      if(!trip||!leg){updateRoutePreview(form);return;}
+      if(!trip||!leg)throw Error('Preencha origem, destino e distância válida.');
+      if(!form.reportValidity())return;
       busy=true;routeNumber++;el.disabled=true;
-      const old=trip.estimates?.[segment];
-      const saved={...leg,...(old?.date?{date:old.date}:{}),...(old?.time?{time:old.time}:{}),savedAt:new Date().toISOString()};
-      const next=changeTrip(s,trip.date,t=>({...t,estimates:routeLegs(t,segment,saved),revision:(t.revision??0)+1}));
-      await persist(next,'map');estimate=null;
-      setNotice('Deslocamento salvo. Total acumulado: '+kmText(routeTotal(selected()))+'.');
-      const result=root.querySelector('#route-result');if(result)result.textContent='Trecho salvo com sucesso: '+kmText(saved.km)+' · Total: '+kmText(routeTotal(selected()))+'.';
-      return;
+      const id=editId??'leg-'+crypto.randomUUID(),next=saveLeg(s,trip.date,leg,id);
+      await persist(next,'map');editId=null;returnLeg=null;routePreset=null;render();
+      setNotice('Deslocamento salvo. Total acumulado: '+kmText(routeTotal(selected()))+'.');return;
     }
     if(['period-copy','period-share','period-chatgpt','period-chatgpt-complete'].includes(action)){
       if(action==='period-share')shareWhatsApp(shortPeriod(arg,arg2));
@@ -750,7 +694,7 @@ root.addEventListener('click',async e=>{
       return;
     }
     go(action);
-  }catch(error){setNotice(error.message);if(action==='save-route'){const form=root.querySelector('[data-form="route"]');const result=form?.querySelector('#route-result');if(result)result.textContent='Não foi salvo: '+error.message+' Seus dados preenchidos foram mantidos.';updateRoutePreview(form);}}finally{if(action==='save-route')busy=false;}
+  }catch(error){setNotice(error.message);if(action==='save-route'){const form=root.querySelector('[data-form="route"]');const result=form?.querySelector('#route-result');if(result)result.textContent='Não foi salvo: '+error.message+' Seus dados preenchidos foram mantidos.';updateRoutePreview(form);}}finally{if(action==='save-route'){busy=false;el.disabled=false;}}
 });
 root.addEventListener('submit',async e=>{
   e.preventDefault();
@@ -803,12 +747,6 @@ root.addEventListener('submit',async e=>{
  await persist(changeTrip(s,target,t=>({...t,optionalReserves:r,revision:(t.revision??0)+1})),mode);break;
  }
  case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
-      case 'edit-leg': {
- const t=allTrips().find(x=>x.date===f.tripDate),old=t?.estimates?.[f.legKey];if(!old)throw Error('Trecho não encontrado.');const raw=f.distance.trim().replace(',','.');const km=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(km)||km<=0)throw Error('Informe uma distância positiva.');const leg={...old,km,from:f.from.trim(),to:f.to.trim(),date:f.legDate,time:f.legTime,source:'manual',savedAt:new Date().toISOString()};const estimates={...t.estimates,[f.legKey]:leg};const boundary=periodFuel(t.date).filter(x=>x.date>t.date&&Number(x.km)>=t.end).sort((a,b)=>a.km-b.km)[0]?.km??t.end;if(boundary!=null&&Object.entries(estimates).filter(([k])=>k.startsWith('pickup')).reduce((n,[k,l])=>n+Number(l.km),0)>boundary-t.start)throw Error('Deslocamentos excedem o hodômetro do intervalo.');if(!confirm('Salvar correção sem criar outro registro?'))break;target=t.date;await persist(changeTrip(s,t.date,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');break;
- }
- case 'extra-leg': {
- const t=selected();if(!t)throw Error('Selecione a jornada anterior.');const km=routeDistance(f.distance);if(km===null||!['pm','cacau'].includes(f.category))throw Error('Distância ou categoria inválida.');const key='pickup-'+f.category+'-'+f.legDate+'-'+f.legTime.replace(':','');const leg={km,stop:f.category,from:f.from.trim(),to:f.to.trim(),date:f.legDate,time:f.legTime,source:'manual',savedAt:new Date().toISOString()};if(t.estimates?.[key]&&!confirm('Corrigir trecho já registrado?'))break;const estimates=routeLegs(t,key,leg);const boundary=periodFuel(t.date).filter(x=>x.date>t.date&&x.km>=t.end).sort((a,b)=>a.km-b.km)[0]?.km??t.end;if(boundary!=null&&Object.entries(estimates).filter(([k])=>k.startsWith('pickup')).reduce((n,[k,l])=>n+Number(l.km),0)>boundary-t.start)throw Error('Deslocamentos excedem o hodômetro do intervalo.');await persist(changeTrip(s,target,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');break;
- }
 
     }
   }catch(error){setNotice(error.message);let msg=form.querySelector('[data-save-error]');if(!msg){msg=document.createElement('p');msg.dataset.saveError='true';msg.setAttribute('role','alert');msg.style.color='#b42318';form.append(msg);}msg.textContent=error.message;if(form.dataset.form==='route'){const node=root.querySelector('#route-result');if(node)node.textContent='Confira os pontos e tente novamente.';}}finally{busy=false;if(saveButton){saveButton.disabled=false;saveButton.textContent=originalLabel;}}
@@ -816,5 +754,6 @@ root.addEventListener('submit',async e=>{
 setInterval(()=>{const node=document.querySelector('#greeting');if(node)node.textContent=greeting().replace('Ariadne','Meirelis');},15000);
 render();
 if(!setup)refresh().catch(error=>{access=null;setNotice(error.message);render();});
+
 
 
