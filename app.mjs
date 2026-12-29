@@ -83,7 +83,7 @@ function routeHistory(t){
   const estimated=routeTotal(t);
   const end=s.active?.date===t?.date?s.last:t?.end;
   const measured=t?.start!=null&&end!=null?Math.max(0,end-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key.startsWith('pickup-pm')?'Transporte PM':key.startsWith('pickup-cacau')?'Transporte Cacau':key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+manualEditLeg(t,key,l)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key.startsWith('pickup-pm')?'Transporte PM':key.startsWith('pickup-cacau')?'Transporte Cacau':key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+manualEditLeg(t,key,l)+button('Excluir deslocamento','delete-leg:'+esc(key)+':'+esc(t.date))+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
@@ -633,7 +633,13 @@ root.addEventListener('click',async e=>{
     }
     if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
     if(action==='map'){target=arg??todayTrip()?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??null;segment='pickup-pm';picked=null;go('map');return;}
-    if(action==='edit-route'){if(!['pickup','pickup-pm','pickup-cacau','first','last'].includes(arg))throw Error('Trecho inválido.');target=arg2;segment=arg;picked=null;go('map');return;}
+    if(action==='delete-leg'){
+ const t=allTrips().find(x=>x.date===arg2),leg=t?.estimates?.[arg];if(!leg)throw Error('Deslocamento não encontrado.');
+ if(!confirm('Excluir somente este deslocamento de '+kmText(leg.km)+'? O hodômetro e o abastecimento serão preservados.'))return;
+ const estimates={...t.estimates};delete estimates[arg];
+ target=t.date;busy=true;try{await persist(changeTrip(s,t.date,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');}finally{busy=false;}return;
+ }
+ if(action==='edit-route'){if(!['pickup','pickup-pm','pickup-cacau','first','last'].includes(arg))throw Error('Trecho inválido.');target=arg2;segment=arg;picked=null;go('map');return;}
     if(action==='first'||action==='last'||action==='pickup'||action==='pickup-pm'||action==='pickup-cacau'){segment=action;picked=null;go('map');return;}
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
     if(action==='pick'){
