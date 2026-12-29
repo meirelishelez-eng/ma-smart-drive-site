@@ -76,7 +76,7 @@ function go(next){
   mode=next;estimate=null;notice='';shareDraft=null;render();document.querySelector('#screen')?.scrollIntoView({block:'start'});
 }
 const routeTotal=t=>Object.values(t?.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0);
-function routeLegs(t,segment,leg){const estimates={...t.estimates};if(segment.startsWith('pickup-')&&estimates.pickup?.stop===leg.stop){delete estimates.pickup;}return {...estimates,[segment]:leg};}
+function routeLegs(t,segment,leg){const estimates={...t.estimates};return {...estimates,[segment]:leg};}
 function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
   const estimated=routeTotal(t);
@@ -152,16 +152,16 @@ function cycleParts(t,fs){
  const extra=linked.km-t.end;if(extra<=0)return null;
  const legs=Object.entries(t.estimates??{}).filter(([k])=>k.startsWith('pickup'));
  const p={uber:0,cacau:0,pm:0,outros:0};
- for(const [k,l] of legs){const km=Math.round(Number(l.km));if(!Number.isFinite(km)||km<0)return null;const cat=k==='pickup-pm'||l.stop==='pm'?'pm':k==='pickup-cacau'||l.stop==='cacau'?'cacau':'outros';p[cat]+=km;}
+ for(const [k,l] of legs){const km=Math.round(Number(l.km));if(!Number.isFinite(km)||km<0)return null;const cat=k.startsWith('pickup-pm')||l.stop==='pm'?'pm':k.startsWith('pickup-cacau')||l.stop==='cacau'?'cacau':'outros';p[cat]+=km;}
  const total=linked.km-t.start; p.uber=total-p.cacau-p.pm-p.outros;
  return p.uber>=0&&legs.length?p:null;
 }
 function suggestedParts(t){
  if(!t||t.start==null||t.end==null||t.end<=t.start)return null;
- const pickups=Object.entries(t.estimates??{}).filter(([k])=>['pickup','pickup-pm','pickup-cacau'].includes(k));
+ const pickups=Object.entries(t.estimates??{}).filter(([k])=>k.startsWith('pickup'));
  if(!pickups.length)return null;
  const p={uber:0,cacau:0,pm:0,outros:0};
- for(const [key,leg] of pickups){const km=Number(leg.km);if(!Number.isFinite(km)||km<0)return null;const category=key==='pickup-pm'||leg.stop==='pm'?'pm':key==='pickup-cacau'||leg.stop==='cacau'?'cacau':'outros';p[category]+=Math.round(km);}
+ for(const [key,leg] of pickups){const km=Number(leg.km);if(!Number.isFinite(km)||km<0)return null;const category=key.startsWith('pickup-pm')||leg.stop==='pm'?'pm':key.startsWith('pickup-cacau')||leg.stop==='cacau'?'cacau':'outros';p[category]+=Math.round(km);}
  p.uber=t.end-t.start-p.cacau-p.pm-p.outros;
  return validParts(t,p)?p:null;
 }
@@ -270,7 +270,7 @@ function rateioData(date){
  const cacau=fuel.filter(f=>f.category==='Cacau Park').reduce((n,f)=>n+f.amount,0);
  const other=fuel.reduce((n,f)=>n+f.amount,0)-uber-cacau;
  const costs=t?.otherCosts??0;
- const parts=automaticParts(t), distance=t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
+ const cycle=cycleParts(t,fuel),parts=cycle??automaticParts(t), distance=cycle?Object.values(cycle).reduce((a,b)=>a+b,0):t?.start!=null&&t?.end!=null?t.end-t.start:0, fuelTotal=uber+cacau+other;
  const split=fuelSplit(t,fuelTotal);
  const liters=fuel.reduce((n,f)=>n+(Number(f.liters)||0),0), complete=fuel.length>0&&fuel.every(f=>Number(f.liters)>0);
  const optional=t?.optionalReserves??{}, base=total-(split?split.uber:uber)-costs;
@@ -494,7 +494,7 @@ function mapScreen(){
    const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
   const street=segment.startsWith('pickup')?'Rua onde Meirelis embarcou':segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
   return wrap('Estimar KM por endereço','<div class="actions">'+button('Transporte PM','pickup-pm',segment==='pickup-pm'?'primary':'')+button('Transporte Cacau','pickup-cacau',segment==='pickup-cacau'?'primary':'')+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
-    '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><label>Jornada do deslocamento<select name="routeJourney">'+option('','Consulta avulsa')+allTrips().map(t=>'<option value="'+esc(t.date)+'" '+(t.date===target?'selected':'')+'>'+show(t.date)+'</option>').join('')+'</select></label><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
+    '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p>'+ (selected()?'<form data-form="extra-leg"><h3>Adicionar outro trecho</h3>'+field('Data','legDate','date',day(),'required')+field('Hora','legTime','time','','required')+'<label>Categoria<select name="category"><option value="pm">PM</option><option value="cacau">Cacau</option></select></label>'+field('Origem','from','text','','required')+field('Destino','to','text','','required')+field('Distância consultada (km)','distance','number','','required min="0.01" step="0.01"')+submit('Salvar trecho independente')+'</form>':'')+'<label>Jornada do deslocamento<select name="routeJourney">'+option('','Consulta avulsa')+allTrips().map(t=>'<option value="'+esc(t.date)+'" '+(t.date===target?'selected':'')+'>'+show(t.date)+'</option>').join('')+'</select></label><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
     '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+'<option value="cacau" '+(existing?.stop==='cacau'?'selected':'')+'>Cacau Park</option><option value="pm" '+(existing?.stop==='pm'?'selected':'')+'>PM · CPI-7</option>'+'</select></label>'+
     field(street,'street','search',existing?(segment==='first'?existing.to:existing.from):'','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
     '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
@@ -709,7 +709,10 @@ root.addEventListener('submit',async e=>{
  await persist(changeTrip(s,target,t=>({...t,optionalReserves:r,revision:(t.revision??0)+1})),mode);break;
  }
  case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
-      case 'manual-route': {
+      case 'extra-leg': {
+ const t=selected();if(!t)throw Error('Selecione a jornada anterior.');const km=Number(f.distance);if(!Number.isFinite(km)||km<=0||!['pm','cacau'].includes(f.category))throw Error('Distância ou categoria inválida.');const key='pickup-'+f.category+'-'+f.legDate+'-'+f.legTime.replace(':','');const leg={km,stop:f.category,from:f.from.trim(),to:f.to.trim(),date:f.legDate,time:f.legTime,source:'manual',savedAt:new Date().toISOString()};if(t.estimates?.[key]&&!confirm('Corrigir trecho já registrado?'))break;const estimates=routeLegs(t,key,leg);const boundary=periodFuel(t.date).filter(x=>x.date>t.date&&x.km>=t.end).sort((a,b)=>a.km-b.km)[0]?.km??t.end;if(boundary!=null&&Object.entries(estimates).filter(([k])=>k.startsWith('pickup')).reduce((n,[k,l])=>n+Number(l.km),0)>boundary-t.start)throw Error('Deslocamentos excedem o hodômetro do intervalo.');await persist(changeTrip(s,target,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');break;
+ }
+ case 'manual-route': {
         const routeForm=root.querySelector('[data-form="route"]');
         if(!selected()||!routeForm?.reportValidity())throw Error('Selecione a jornada, o ponto e a rua.');
         const raw=f.manualKm.trim().replace(',','.');
