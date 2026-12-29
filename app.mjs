@@ -77,12 +77,13 @@ function go(next){
 }
 const routeTotal=t=>Object.values(t?.estimates??{}).reduce((sum,l)=>sum+(Number(l.km)||0),0);
 function routeLegs(t,segment,leg){const estimates={...t.estimates};return {...estimates,[segment]:leg};}
+function manualEditLeg(t,key,l){return '<details><summary>Corrigir manualmente</summary><form data-form="edit-leg"><input type="hidden" name="tripDate" value="'+esc(t.date)+'"><input type="hidden" name="legKey" value="'+esc(key)+'">'+field('Origem','from','text',l.from,'required')+field('Destino','to','text',l.to,'required')+field('Distância (km)','distance','text',l.km,'required inputmode="decimal"')+field('Data do trecho','legDate','date',l.date??t.date,'required')+field('Horário (opcional)','legTime','time',l.time??'')+submit('Salvar correção')+'</form></details>';}
 function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
   const estimated=routeTotal(t);
   const end=s.active?.date===t?.date?s.last:t?.end;
   const measured=t?.start!=null&&end!=null?Math.max(0,end-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup-pm'?'Transporte PM':key==='pickup-cacau'?'Transporte Cacau':key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+button('Corrigir deslocamento','edit-route:'+esc(key)+':'+esc(t.date))+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key.startsWith('pickup-pm')?'Transporte PM':key.startsWith('pickup-cacau')?'Transporte Cacau':key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+' '+manualEditLeg(t,key,l)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
@@ -709,7 +710,10 @@ root.addEventListener('submit',async e=>{
  await persist(changeTrip(s,target,t=>({...t,optionalReserves:r,revision:(t.revision??0)+1})),mode);break;
  }
  case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
-      case 'extra-leg': {
+      case 'edit-leg': {
+ const t=allTrips().find(x=>x.date===f.tripDate),old=t?.estimates?.[f.legKey];if(!old)throw Error('Trecho não encontrado.');const raw=f.distance.trim().replace(',','.');const km=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(km)||km<=0)throw Error('Informe uma distância positiva.');const leg={...old,km,from:f.from.trim(),to:f.to.trim(),date:f.legDate,time:f.legTime,source:'manual',savedAt:new Date().toISOString()};const estimates={...t.estimates,[f.legKey]:leg};const boundary=periodFuel(t.date).filter(x=>x.date>t.date&&Number(x.km)>=t.end).sort((a,b)=>a.km-b.km)[0]?.km??t.end;if(boundary!=null&&Object.entries(estimates).filter(([k])=>k.startsWith('pickup')).reduce((n,[k,l])=>n+Number(l.km),0)>boundary-t.start)throw Error('Deslocamentos excedem o hodômetro do intervalo.');if(!confirm('Salvar correção sem criar outro registro?'))break;target=t.date;await persist(changeTrip(s,t.date,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');break;
+ }
+ case 'extra-leg': {
  const t=selected();if(!t)throw Error('Selecione a jornada anterior.');const km=Number(f.distance);if(!Number.isFinite(km)||km<=0||!['pm','cacau'].includes(f.category))throw Error('Distância ou categoria inválida.');const key='pickup-'+f.category+'-'+f.legDate+'-'+f.legTime.replace(':','');const leg={km,stop:f.category,from:f.from.trim(),to:f.to.trim(),date:f.legDate,time:f.legTime,source:'manual',savedAt:new Date().toISOString()};if(t.estimates?.[key]&&!confirm('Corrigir trecho já registrado?'))break;const estimates=routeLegs(t,key,leg);const boundary=periodFuel(t.date).filter(x=>x.date>t.date&&x.km>=t.end).sort((a,b)=>a.km-b.km)[0]?.km??t.end;if(boundary!=null&&Object.entries(estimates).filter(([k])=>k.startsWith('pickup')).reduce((n,[k,l])=>n+Number(l.km),0)>boundary-t.start)throw Error('Deslocamentos excedem o hodômetro do intervalo.');await persist(changeTrip(s,target,x=>({...x,estimates,revision:(x.revision??0)+1})),'map');break;
  }
  case 'manual-route': {
