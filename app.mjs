@@ -26,14 +26,14 @@ function fuelHistoryRow(f){return '<div class="history-earning"><div><p>'+esc(f.
 const selectField=(label,name,values,current)=>'<label>'+label+'<select name="'+name+'">'+[...new Set([...(current!==undefined&&current!==null?[current]:[]),...values])].map(v=>'<option value="'+esc(v)+'" '+(v===current?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
 function fuelForm(previous=null,archive=false){
   const editing=previous!==null, f=previous??{}, form=editing?'correct-fuel':'fuel';
-  const currentJourney=editing?(f.journeyDate??''):(s.active?.date??'');
+  const currentJourney=editing?(f.journeyDate??''):(s.active?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??'');
   const previousJourney=s.history.filter(t=>t.date<(f.date??day())).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const trips=[...new Set([...(s.active?[s.active.date]:[]),...s.history.map(t=>t.date),...(currentJourney?[currentJourney]:[])])];
   return '<form data-form="'+form+'">'+(archive?'<p>Registro antigo: '+esc(f.period??show(f.date))+'. A data e a quilometragem original permanecem como registradas.</p>':field('Data','date','date',f.date??day(),'required')+kmField(editing?'KM deste abastecimento (completo)':'KM real no painel (confirme ou corrija)',f.km??s.last??''))+
     moneyField('Valor do abastecimento','amount',f.amount??0)+field('Quantidade abastecida (litros)','liters','text',f.liters>0?decimalText(f.liters):'','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField(f.literPrice)+
     (archive?'':selectField('Combustível','fuelType',['Não informado','Etanol','Gasolina'],f.fuelType??'Não informado'))+
     '<p data-fuel-preview aria-live="polite">'+(editing?'Confira os dados. Deixe o preço em branco para calculá-lo pelos litros.':'Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.')+'</p><small>Consumo em km/L é estimado entre abastecimentos. Abastecimentos parciais podem distorcer a média.</small>'+
-    (archive?selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Outros'):'<p>Último KM real: '+kmText(s.last)+(editing?' · A correção não reduz o hodômetro geral nem altera o KM inicial ou final da jornada.':' · Confira no painel antes de salvar.')+'</p><p>Abasteceu hoje após trabalhar ontem? Selecione a jornada anterior para vincular o custo sem alterar a data do comprovante.</p><label>Jornada para rateio<select name="journeyDate"><option value="" '+(!currentJourney?'selected':'')+'>Avulso</option>'+trips.map(d=>'<option value="'+esc(d)+'" '+(d===currentJourney?'selected':'')+'>'+show(d)+(d===s.active?.date?' · Jornada aberta':d===previousJourney?.date?' · Jornada anterior':'')+'</option>').join('')+'</select></label>'+
+    (archive?selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Outros'):'<p>Último KM real: '+kmText(s.last)+(editing?' · A correção não reduz o hodômetro geral nem altera o KM inicial ou final da jornada.':' · Confira no painel antes de salvar.')+'</p><p>Abasteceu antes da nova jornada? Confira a jornada anterior sugerida. O rateio considera o hodômetro do abastecimento posterior, sem alterar a data do comprovante ou o início da nova jornada.</p><label>Jornada para rateio<select name="journeyDate"><option value="" '+(!currentJourney?'selected':'')+'>Avulso</option>'+trips.map(d=>'<option value="'+esc(d)+'" '+(d===currentJourney?'selected':'')+'>'+show(d)+(d===s.active?.date?' · Jornada aberta':d===previousJourney?.date?' · Jornada anterior':'')+'</option>').join('')+'</select></label>'+
       selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Uber/99')+selectField('Quem pagou','payer',['Ariadne','Meirelis'],f.payer??'Ariadne')+selectField('Meio de pagamento','method',['Pix','Dinheiro','Débito','Crédito'],f.method??'Pix')+photo())+
     submit(editing?'Salvar correção':'Salvar')+'</form>';
 }
@@ -145,6 +145,17 @@ const allocationKeys=['uber','cacau','pm','outros'];
 function validParts(t,p){
  return Boolean(t&&t.start!=null&&t.end!=null&&t.end>t.start&&p&&allocationKeys.every(k=>Number.isInteger(p[k])&&p[k]>=0)&&allocationKeys.reduce((n,k)=>n+p[k],0)===t.end-t.start);
 }
+function cycleParts(t,fs){
+ if(!t||t.start==null||t.end==null)return null;
+ const linked=fs.filter(f=>f.journeyDate===t.date&&f.date>t.date&&Number.isFinite(f.km)&&f.km>=t.end).sort((a,b)=>a.km-b.km)[0];
+ if(!linked)return null;
+ const extra=linked.km-t.end;if(extra<=0)return null;
+ const legs=Object.entries(t.estimates??{}).filter(([k])=>k.startsWith('pickup'));
+ const p={uber:0,cacau:0,pm:0,outros:0};
+ for(const [k,l] of legs){const km=Math.round(Number(l.km));if(!Number.isFinite(km)||km<0)return null;const cat=k==='pickup-pm'||l.stop==='pm'?'pm':k==='pickup-cacau'||l.stop==='cacau'?'cacau':'outros';p[cat]+=km;}
+ const total=linked.km-t.start; p.uber=total-p.cacau-p.pm-p.outros;
+ return p.uber>=0&&legs.length?p:null;
+}
 function suggestedParts(t){
  if(!t||t.start==null||t.end==null||t.end<=t.start)return null;
  const pickups=Object.entries(t.estimates??{}).filter(([k])=>['pickup','pickup-pm','pickup-cacau'].includes(k));
@@ -159,9 +170,9 @@ function automaticParts(t){
  if(validParts(t,t?.allocation))return t.allocation;
  return suggestedParts(t);
 }
-function fuelSplit(t,amount){
- const p=automaticParts(t), d=t?.end-t?.start;
- if(!validParts(t,p))return null;
+function fuelSplit(t,amount,fs=periodFuel(t?.date)){
+ const cycle=cycleParts(t,fs),p=cycle??automaticParts(t),d=cycle?Object.values(cycle).reduce((a,b)=>a+b,0):t?.end-t?.start;
+ if(!cycle&&!validParts(t,p)||!d)return null;
  const keys=[...allocationKeys], result=Object.fromEntries(keys.map(k=>[k,Math.floor(amount*p[k]/d)]));
  let rest=amount-Object.values(result).reduce((n,v)=>n+v,0);
  for(const k of keys.sort((a,b)=>(amount*p[b]/d-result[b])-(amount*p[a]/d-result[a])))if(rest>0){result[k]++;rest--;}
@@ -216,7 +227,7 @@ function periodSelection(start,end){
  return {trips,archived,fuel,partialFuel,active};
 }
 function tripNumbers(t,state=s){
- const fs=periodFuel(t.date,state),fuel=fs.reduce((n,f)=>n+f.amount,0),split=fuelSplit(t,fuel),uber=split?.uber??fs.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0),gross=t.digital+t.cash,cost=t.otherCosts??0;
+ const fs=periodFuel(t.date,state),fuel=fs.reduce((n,f)=>n+f.amount,0),split=fuelSplit(t,fuel,fs),uber=split?.uber??fs.filter(f=>f.category==='Uber/99').reduce((n,f)=>n+f.amount,0),gross=t.digital+t.cash,cost=t.otherCosts??0;
  return {gross,fuel,uber,cost,base:gross-uber-cost,km:Math.max(0,(t.end??t.start)-t.start)||0,hours:t.hours??0,meirelis:split?split.cacau+split.pm:0,pending:!split&&fuel>0};
 }
 function monthReserveMap(month,state=s){
@@ -620,7 +631,7 @@ root.addEventListener('click',async e=>{
       targetFuel=arg;fuelSnapshot=JSON.stringify(entry.record);go('correct-fuel');return;
     }
     if(action==='report'||action==='allocate'||action==='correct-earnings'){target=arg;go(action);return;}
-    if(action==='map'){target=arg??todayTrip()?.date??null;segment='pickup-pm';picked=null;go('map');return;}
+    if(action==='map'){target=arg??todayTrip()?.date??s.history.slice().sort((a,b)=>b.date.localeCompare(a.date))[0]?.date??null;segment='pickup-pm';picked=null;go('map');return;}
     if(action==='edit-route'){if(!['pickup','pickup-pm','pickup-cacau','first','last'].includes(arg))throw Error('Trecho inválido.');target=arg2;segment=arg;picked=null;go('map');return;}
     if(action==='first'||action==='last'||action==='pickup'||action==='pickup-pm'||action==='pickup-cacau'){segment=action;picked=null;go('map');return;}
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
