@@ -67,7 +67,7 @@ let s=empty(),version=0,mode='home',target=null,segment='first',access=null,esti
 api.acceptInvitation();
 let setup=api.passwordSetupPending();
 const todayTrip=()=>s.active??s.history.find(t=>t.date===day());
-const selected=()=>s.active?.date===target?s.active:s.history.find(t=>t.date===target);
+const selected=()=>target?(s.active?.date===target?s.active:s.history.find(t=>t.date===target)):null;
 const allTrips=()=>[...(s.active?[s.active]:[]),...s.history];
 function setNotice(message){notice=message;const node=document.querySelector('#notice');if(node)node.textContent=message;}
 function go(next){
@@ -77,8 +77,9 @@ function go(next){
 function routeHistory(t){
   const legs=Object.entries(t?.estimates??{});
   const estimated=legs.reduce((n,[,l])=>n+(Number(l.km)||0),0);
-  const measured=t?.start!=null&&s.last!=null?Math.max(0,s.last-t.start):null;
-  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map')+'</section>';
+  const end=s.active?.date===t?.date?s.last:t?.end;
+  const measured=t?.start!=null&&end!=null?Math.max(0,end-t.start):null;
+  return '<section class="card"><h2>Deslocamentos da jornada</h2><p>KM inicial real: '+kmText(t?.start)+'</p><p>Último hodômetro real: '+kmText(s.last)+'</p><p>KM de trajetos estimados: '+kmText(estimated)+'</p><p>KM já percorridos (mínimo conhecido): '+kmText(Math.max(measured??0,estimated))+'</p><small>Estimativa parcial; não inclui corridas não registradas e não altera o hodômetro.</small>'+legs.map(([key,l])=>'<p><b>'+ (key==='pickup'?'Origem de Meirelis':key==='first'?'Primeira corrida':'Última corrida')+'</b> · '+esc(l.from)+' → '+esc(l.to)+' · '+kmText(l.km)+(l.savedAt?' · '+esc(new Date(l.savedAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})):'')+'</p>').join('')+button('Registrar deslocamento','map'+(t?.date?':'+esc(t.date):''))+'</section>';
 }
 function performance(t){
   const total=t.digital+t.cash;
@@ -484,7 +485,7 @@ function mapScreen(){
     '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+option('cacau','Cacau Park')+option('pm','PM · CPI-7')+'</select></label>'+
     field(street,'street','search','','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
     '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
-    '<div id="route-result" aria-live="polite"></div>');
+    '<div id="route-result" aria-live="polite"></div>'+(selected()?'<form data-form="manual-route"><p>Se o cálculo automático falhar, informe a distância consultada no mapa.</p>'+field('Distância do trecho (km)','manualKm','text','','required inputmode="decimal" placeholder="Ex.: 12,5"')+submit('Confirmar distância manual')+'</form>':'<p>Abra uma jornada ou selecione uma jornada no histórico para salvar os deslocamentos.</p>')+(selected()?routeHistory(selected()):''));
 }
 let lookupTimer, lookupNumber=0, routeNumber=0, candidates=[], picked=null;
 async function lookup(broad=false){
@@ -621,13 +622,13 @@ root.addEventListener('click',async e=>{
     if(action==='wide'){clearTimeout(lookupTimer);await lookup(true);return;}
     if(action==='pick'){
       picked=candidates[Number(arg)];
-      if(picked)root.querySelector('[name=street]').value=picked.label;
+      if(picked){root.querySelector('[name=street]').value=picked.label;estimate=null;routeNumber++;lookupNumber++;clearTimeout(lookupTimer);root.querySelector('#route-result').replaceChildren();}
       root.querySelector('#address-results').replaceChildren();
       return;
     }
     if(action==='save-route'&&estimate&&selected()){
       if(selected().estimates?.[segment]&&!confirm('Substituir a estimativa anterior deste trecho? Não será somada duas vezes.'))return;
-      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:t.revision+1})),s.active?.date===target?'home':'report');return;
+      busy=true;await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:{...estimate,savedAt:new Date().toISOString()}},revision:(t.revision??0)+1})),s.active?.date===target?'home':'report');return;
     }
     if(['period-copy','period-share','period-chatgpt','period-chatgpt-complete'].includes(action)){
       if(action==='period-share')shareWhatsApp(shortPeriod(arg,arg2));
@@ -693,6 +694,17 @@ root.addEventListener('submit',async e=>{
  await persist(changeTrip(s,target,t=>({...t,optionalReserves:r,revision:(t.revision??0)+1})),mode);break;
  }
  case 'allocate':await persist(allocate(s,target,{uber:Number(f.uber),cacau:Number(f.cacau),pm:Number(f.pm),outros:Number(f.outros)}),'report');break;
+      case 'manual-route': {
+        const routeForm=root.querySelector('[data-form="route"]');
+        if(!selected()||!routeForm?.reportValidity())throw Error('Selecione a jornada, o ponto e a rua.');
+        const raw=f.manualKm.trim().replace(',','.');
+        const km=Number(raw);if(!/^\d+(\.\d+)?$/.test(raw)||!Number.isFinite(km)||km<=0)throw Error('Informe uma distância positiva em km.');
+        const stop=routeForm.elements.stop.value, street=routeForm.elements.street.value.trim();
+        const place=stop==='cacau'?'Cacau Park':'PM · CPI-7';
+        if(selected().estimates?.[segment]&&!confirm('Substituir a distância anterior deste trecho?'))break;
+        const leg={km,stop,from:segment==='first'?place:street,to:segment==='first'?street:place,source:'manual',savedAt:new Date().toISOString()};
+        await persist(changeTrip(s,target,t=>({...t,estimates:{...t.estimates,[segment]:leg},revision:(t.revision??0)+1})),s.active?.date===target?'home':'report');break;
+      }
       case 'route': {
         const routeResult=form.parentElement.querySelector('#route-result'),request=++routeNumber;
         estimate=null;routeResult.textContent='Calculando…';
