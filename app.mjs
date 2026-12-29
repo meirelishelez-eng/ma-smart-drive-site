@@ -27,12 +27,13 @@ const selectField=(label,name,values,current)=>'<label>'+label+'<select name="'+
 function fuelForm(previous=null,archive=false){
   const editing=previous!==null, f=previous??{}, form=editing?'correct-fuel':'fuel';
   const currentJourney=editing?(f.journeyDate??''):(s.active?.date??'');
+  const previousJourney=s.history.filter(t=>t.date<(f.date??day())).sort((a,b)=>b.date.localeCompare(a.date))[0];
   const trips=[...new Set([...(s.active?[s.active.date]:[]),...s.history.map(t=>t.date),...(currentJourney?[currentJourney]:[])])];
   return '<form data-form="'+form+'">'+(archive?'<p>Registro antigo: '+esc(f.period??show(f.date))+'. A data e a quilometragem original permanecem como registradas.</p>':field('Data','date','date',f.date??day(),'required')+kmField(editing?'KM deste abastecimento (completo)':'KM real no painel (confirme ou corrija)',f.km??s.last??''))+
     moneyField('Valor do abastecimento','amount',f.amount??0)+field('Quantidade abastecida (litros)','liters','text',f.liters>0?decimalText(f.liters):'','inputmode="decimal" autocomplete="off" placeholder="Ex.: 25,350"')+fuelPriceField(f.literPrice)+
     (archive?'':selectField('Combustível','fuelType',['Não informado','Etanol','Gasolina'],f.fuelType??'Não informado'))+
     '<p data-fuel-preview aria-live="polite">'+(editing?'Confira os dados. Deixe o preço em branco para calculá-lo pelos litros.':'Preencha o valor e os litros, ou o preço por litro, para calcular automaticamente.')+'</p><small>Consumo em km/L é estimado entre abastecimentos. Abastecimentos parciais podem distorcer a média.</small>'+
-    (archive?selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Outros'):'<p>Último KM real: '+kmText(s.last)+(editing?' · A correção não reduz o hodômetro geral nem altera o KM inicial ou final da jornada.':' · Confira no painel antes de salvar.')+'</p><label>Jornada<select name="journeyDate"><option value="" '+(!currentJourney?'selected':'')+'>Avulso</option>'+trips.map(d=>'<option value="'+esc(d)+'" '+(d===currentJourney?'selected':'')+'>'+show(d)+(d===s.active?.date?' · Jornada aberta':'')+'</option>').join('')+'</select></label>'+
+    (archive?selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Outros'):'<p>Último KM real: '+kmText(s.last)+(editing?' · A correção não reduz o hodômetro geral nem altera o KM inicial ou final da jornada.':' · Confira no painel antes de salvar.')+'</p><p>Abasteceu hoje após trabalhar ontem? Selecione a jornada anterior para vincular o custo sem alterar a data do comprovante.</p><label>Jornada para rateio<select name="journeyDate"><option value="" '+(!currentJourney?'selected':'')+'>Avulso</option>'+trips.map(d=>'<option value="'+esc(d)+'" '+(d===currentJourney?'selected':'')+'>'+show(d)+(d===s.active?.date?' · Jornada aberta':d===previousJourney?.date?' · Jornada anterior':'')+'</option>').join('')+'</select></label>'+
       selectField('Finalidade','category',['Uber/99','Outros'],f.category??'Uber/99')+selectField('Quem pagou','payer',['Ariadne','Meirelis'],f.payer??'Ariadne')+selectField('Meio de pagamento','method',['Pix','Dinheiro','Débito','Crédito'],f.method??'Pix')+photo())+
     submit(editing?'Salvar correção':'Salvar')+'</form>';
 }
@@ -483,7 +484,7 @@ function mapScreen(){
    const point=segment==='last'?'Onde buscou Meirelis':'Onde deixou Meirelis';
   const street=segment==='pickup'?'Rua onde Meirelis embarcou':segment==='first'?'Onde pegou o primeiro passageiro':'Onde deixou o último passageiro';
   return wrap('Estimar KM por endereço','<div class="actions">'+button('Origem de Meirelis','pickup',segment==='pickup'?'primary':'')+button('Primeira corrida','first',segment==='first'?'primary':'')+button('Última corrida','last',segment==='last'?'primary':'')+'</div>'+
-    '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
+    '<p>Selecione onde deixou ou buscou Meirelis e pesquise a rua da corrida.</p><label>Jornada do deslocamento<select name="routeJourney">'+option('','Consulta avulsa')+allTrips().map(t=>'<option value="'+esc(t.date)+'" '+(t.date===target?'selected':'')+'>'+show(t.date)+'</option>').join('')+'</select></label><p>'+(selected()?'Jornada de '+show(target):'Consulta avulsa')+'</p><form data-form="route">'+
     '<label>'+point+'<select name="stop" required>'+option('','Selecione o ponto')+'<option value="cacau" '+(existing?.stop==='cacau'?'selected':'')+'>Cacau Park</option><option value="pm" '+(existing?.stop==='pm'?'selected':'')+'>PM · CPI-7</option>'+'</select></label>'+
     field(street,'street','search',existing?(segment==='first'?existing.to:existing.from):'','required autocomplete="off" maxlength="160" placeholder="Rua, número ou bairro em Sorocaba"')+
     '<div id="address-results" aria-live="polite"></div>'+button('Não achei a rua · Buscar também no ViaCEP','wide')+submit('Calcular distância')+'</form>'+
@@ -544,6 +545,7 @@ root.addEventListener('input',e=>{
   }
 });
 root.addEventListener('change',async e=>{
+  if(e.target.name==='routeJourney'){target=e.target.value||null;picked=null;go('map');return;}
   if(e.target.name==='rateioDate'){target=e.target.value;render();return;}
   if(e.target.name==='summaryMonth'){summaryMonth=e.target.value;render();return;}
   if(e.target.name!=='photo'||!e.target.files[0])return;
