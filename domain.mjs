@@ -103,14 +103,22 @@ export function fuelConsumption(current, rows) {
   if(distance<=0)return null;
   return {distance,kmPerLiter:distance/current.liters,previousKm:previous.km};
 }
+function validateFuelLink(s,journeyDate,km,date){
+ if(!journeyDate)return;
+ const all=[...s.history,...(s.active?[s.active]:[])],trip=all.find(t=>t.date===journeyDate);
+ if(!trip)return;
+ const next=all.filter(t=>t.date>journeyDate&&t.start!=null).sort((a,b)=>a.date.localeCompare(b.date))[0];
+ if(date<journeyDate||trip.start!=null&&km<trip.start||next&&km>next.start)throw Error('Abastecimento fora do intervalo. Confira o vínculo e o hodômetro.');
+}
 export function refuel(s,f,id,today=day()) {
   checkDay(f.date,today,s.startDate??cutoff);
   const amount=cents(f.amount), km=odometer(f.km,s.last,true), journeyDate=f.journeyDate||null;
   if(!amount) throw Error('Informe um valor positivo.');
   if(journeyDate&&journeyDate!==s.active?.date&&!s.history.some(t=>t.date===journeyDate)) throw Error('Jornada inexistente.');
+  validateFuelLink(s,journeyDate,km,f.date);
   if(s.fuel.some(x=>x.id===id||(x.date===f.date&&x.km===km&&x.amount===amount))) throw Error('Abastecimento já registrado.');
   const last=Math.max(km,s.last??km);
-  const effectiveDate=journeyDate??f.date,revise=t=>t.date===effectiveDate?{...t,revision:(t.revision??0)+1}:t;
+  const effectiveDate=journeyDate??f.date,revise=t=>t.date===effectiveDate?{...t,...(t.end!=null&&km>t.end?{routesComplete:false,...(t.allocation?{allocationReview:true}:{})}:{}),revision:(t.revision??0)+1}:t;
   return {...s,last,other:s.other+(!s.active&&s.last!==null?last-s.last:0),active:s.active?revise(s.active):null,history:s.history.map(revise),...(s.archive?{archive:s.archive.map(revise)}:{}),fuel:[{id,date:f.date,km,amount,journeyDate,payer:f.payer,method:f.method},...s.fuel]};
 }
 export function fuelRecord(s,key) {
@@ -139,12 +147,13 @@ export function correctFuel(s,key,f,expected,today=day()){
     checkDay(f.date,today,[s.startDate??cutoff,record.date].sort()[0]);
     const km=odometer(f.km,null,false),journeyDate=f.journeyDate||null;
     if(journeyDate&&journeyDate!==record.journeyDate&&journeyDate!==s.active?.date&&!s.history.some(t=>t.date===journeyDate))throw Error('Jornada inexistente.');
+    if(km!==record.km||journeyDate!==record.journeyDate||f.date!==record.date)validateFuelLink(s,journeyDate,km,f.date);
     if(s.fuel.some((x,i)=>i!==index&&x.date===f.date&&x.km===km&&x.amount===amount))throw Error('Já existe outro abastecimento com a mesma data, KM e valor.');
     updated={...updated,date:f.date,km,journeyDate,payer:f.payer,method:f.method,category:f.category,fuelType:f.fuelType};
   }else if(f.category!==undefined){updated.category=f.category;}
   const rows=s[list].map((row,i)=>i===index?updated:row);
   const dates=new Set([record.journeyDate??record.date,updated.journeyDate??updated.date].filter(Boolean));
-  const revise=t=>dates.has(t.date)?{...t,revision:(t.revision??0)+1}:t;
+  const revise=t=>dates.has(t.date)?{...t,...(record.km!==updated.km||record.journeyDate!==updated.journeyDate?{routesComplete:false,...(t.allocation?{allocationReview:true}:{})}:{}),revision:(t.revision??0)+1}:t;
   const last=list==='fuel'?Math.max(s.last??0,updated.km):s.last;
   const other=s.other+(!s.active&&s.last!=null?Math.max(0,last-s.last):0);
   return {...s,[list]:rows,last,other,active:s.active?revise(s.active):null,history:s.history.map(revise),...(s.archive?{archive:s.archive.map(revise)}:{})};
@@ -157,14 +166,16 @@ export function schedule(s,date,status,today=day()){
 }
 export function changeTrip(s,date,update) {
   if(s.active?.date===date) return {...s,active:update(s.active)};
-  if(!s.history.some(t=>t.date===date)) throw Error('Jornada inexistente.');
+  if(s.history.filter(t=>t.date===date).length!==1) throw Error('Jornada inexistente ou duplicada.');
   return {...s,history:s.history.map(t=>t.date===date?update(t):t)};
 }
 export function allocate(s,date,parts){
-  return changeTrip(s,date,t=>{
-    if(t.start==null||t.end==null||Object.values(parts).some(x=>!Number.isInteger(x)||x<0)||Object.values(parts).reduce((a,b)=>a+b,0)!==t.end-t.start) throw Error('O rateio precisa somar a distância medida.');
-    return {...t,allocation:parts,allocationSource:'manual',revision:(t.revision??0)+1};
-  });
+ return changeTrip(s,date,t=>{
+  const info=intervalInfo(s,t),distance=info.distance;
+  if(info.conflict||!(distance>0)||categories.some(k=>!Number.isFinite(parts[k])||parts[k]<0)||Math.abs(categories.reduce((n,k)=>n+parts[k],0)-distance)>.00001)throw Error(info.conflict??'O rateio precisa somar a distância real do intervalo.');
+  if(categories.some(k=>routeRows(t).filter(l=>l.category===k).reduce((n,l)=>n+Number(l.km),0)>parts[k]+.00001))throw Error('O rateio não pode ficar abaixo dos deslocamentos registrados.');
+  return {...t,allocation:parts,allocationSource:'manual',allocationReview:false,routesComplete:true,revision:(t.revision??0)+1};
+ });
 }
 export function report(t, fuel) {
   const rows=fuel.filter(f=>f.journeyDate===undefined?f.date===t.date:f.journeyDate===t.date);
@@ -192,3 +203,85 @@ export function report(t, fuel) {
 }
 
 
+
+
+// V32: stable route IDs; real odometers never change when an estimate changes.
+export const categories=['uber','pm','cacau','outros'];
+export const roundKm=n=>Math.round(n*1000)/1000;
+export function categoryOf(id,l){
+ if(categories.includes(l?.category))return l.category;
+ if(id.startsWith('pickup-pm')||id==='pickup'&&l?.stop==='pm')return 'pm';
+ if(id.startsWith('pickup-cacau')||id==='pickup'&&l?.stop==='cacau')return 'cacau';
+ return id.startsWith('pickup')?'outros':'uber';
+}
+export function routeRows(t,includeVoided=false){
+ return Object.entries(t?.estimates??{}).filter(([id,l])=>l&&(includeVoided||!l.voidedAt)).map(([id,l])=>({...l,id,category:categoryOf(id,l),date:l.date??t.date})).sort((a,b)=>a.date.localeCompare(b.date)||(a.time??'').localeCompare(b.time??''));
+}
+export function routeTotal(t){return roundKm(routeRows(t).reduce((n,l)=>n+(Number(l.km)||0),0));}
+export function intervalInfo(s,t,fs=(s?.fuel??[]).filter(f=>(f.journeyDate??f.date)===t?.date)){
+ if(!t)return {end:null,distance:null,conflict:null,receipt:null};
+ const next=[...(s.history??[]),...(s.active?[s.active]:[])].filter(x=>x.date>t.date&&x.start!=null).sort((a,b)=>a.date.localeCompare(b.date))[0];
+ const closing=t.end==null?[]:fs.filter(f=>f.journeyDate===t.date&&f.date>=t.date&&Number.isFinite(f.km)&&f.km>=t.end).sort((a,b)=>a.km-b.km||a.date.localeCompare(b.date));
+ const receipt=closing[0]??null,end=receipt?.km??t.end??null;
+ const distance=t.start!=null&&end!=null?roundKm(end-t.start):null;
+ const conflict=distance!=null&&distance<0?'Hodômetro final inferior ao inicial.':next&&end!=null&&end>next.start?'Intervalos sobrepostos: confira o abastecimento e a próxima jornada.':closing.some(f=>next&&f.km>next.start)?'Abastecimento vinculado ultrapassa o início da próxima jornada.':null;
+ return {end,distance,conflict,receipt,next};
+}
+export function allocationInfo(s,t,fs){
+ const interval=intervalInfo(s,t,fs),parts={uber:0,pm:0,cacau:0,outros:0,unclassified:0};
+ const rows=routeRows(t);
+ let conflict=interval.conflict;
+ for(const l of rows){
+  const km=Number(l.km);if(!Number.isFinite(km)||km<0){conflict='Deslocamento com distância inválida.';continue;}
+  parts[l.category]=roundKm(parts[l.category]+km);
+ }
+ const known=roundKm(categories.reduce((n,k)=>n+parts[k],0)),distance=interval.distance;
+ if(distance!=null&&known>distance+.00001)conflict='Deslocamentos excedem o KM real do intervalo.';
+ const retained=t?.allocation, validManual=distance>0&&retained&&categories.every(k=>Number.isFinite(retained[k])&&retained[k]>=0)&&Math.abs(categories.reduce((n,k)=>n+retained[k],0)-distance)<.00001;
+ const review=Boolean(retained&&(t.allocationReview||!validManual||categories.some(k=>parts[k]>retained[k]+.00001)));
+ if(!conflict&&validManual&&!t?.allocationReview)return {...interval,parts:{...retained,unclassified:0},confirmed:true,manual:true,review,known};
+ const residual=distance==null?null:roundKm(Math.max(0,distance-known));
+ if(!conflict&&distance!=null&&t?.routesComplete===true){parts.uber=roundKm(parts.uber+residual);return {...interval,parts,confirmed:true,manual:false,review,known};}
+ parts.unclassified=residual??0;
+ return {...interval,conflict,parts,confirmed:false,manual:false,review,known};
+}
+export function splitAllocation(info,amount){
+ if(!info.confirmed||info.conflict||!(info.distance>0)||!Number.isSafeInteger(amount)||amount<0)return null;
+ // Allocate cents using the largest remainder, never create a second expense.
+ const result=Object.fromEntries(categories.map(k=>[k,Math.floor(amount*info.parts[k]/info.distance)]));
+ let rest=amount-categories.reduce((n,k)=>n+result[k],0);
+ for(const k of [...categories].sort((a,b)=>(amount*info.parts[b]/info.distance-result[b])-(amount*info.parts[a]/info.distance-result[a])))if(rest>0){result[k]++;rest--;}
+ if(rest!==0)throw Error('Rateio não fecha em centavos.');
+ return result;
+}
+const norm=x=>String(x??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+export function saveLeg(s,date,fields,id,today=day(),stamp=new Date().toISOString()){
+ return changeTrip(s,date,t=>{
+  const existing=t.estimates?.[id],editing=fields.editing===true;
+  if(editing&&(!existing||existing.voidedAt))throw Error('Deslocamento não encontrado. Recarregue.');
+  if(!editing&&existing)throw Error('ID já utilizado.');
+  const {category,source}=fields,from=String(fields.from??'').trim(),to=String(fields.to??'').trim(),km=roundKm(Number(fields.km)),legDate=fields.date,time=fields.time??'';
+  checkDay(legDate,today,date);
+  if(!categories.includes(category)||!from||!to||norm(from)===norm(to)||!(km>0)||!Number.isFinite(km)||time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw Error('Confira categoria, origem, destino, data, hora e distância.');
+  if([...s.history,...(s.active?[s.active]:[])].some(x=>routeRows(x).some(l=>!(x.date===date&&l.id===id)&&l.category===category&&l.date===legDate&&norm(l.from)===norm(from)&&norm(l.to)===norm(to)&&(!l.time||!time||l.time===time))))throw Error('Possível deslocamento duplicado. Confira o histórico e use Corrigir manualmente.');
+  const interval=intervalInfo(s,t);
+  if(interval.receipt&&legDate>interval.receipt.date||interval.next&&legDate>interval.next.date)throw Error('O deslocamento é posterior ao intervalo selecionado.');
+  const leg={...existing,category,from,to,km,date:legDate,time,source:source==='map'?'map':'manual',savedAt:stamp,...(existing?{correctionHistory:[...(existing.correctionHistory??[]),Object.fromEntries(Object.entries(existing).filter(([k])=>k!=='correctionHistory'))]}:{})};
+  const next={...t,estimates:{...t.estimates,[id]:leg},routesComplete:false,...(t.allocation?{allocationReview:true}:{}),revision:(t.revision??0)+1};
+  if(interval.distance!=null&&routeTotal(next)>interval.distance+.00001)throw Error('Os trajetos excedem o KM real do intervalo. Confira as distâncias ou o vínculo do abastecimento.');
+  return next;
+ });
+}
+export function deleteLeg(s,date,id,stamp=new Date().toISOString()){
+ return changeTrip(s,date,t=>{
+  const l=t.estimates?.[id];if(!l||l.voidedAt)throw Error('Deslocamento não encontrado.');
+  return {...t,estimates:{...t.estimates,[id]:{...l,voidedAt:stamp,voidReason:'Excluído pelo administrador'}},routesComplete:false,...(t.allocation?{allocationReview:true}:{}),revision:(t.revision??0)+1};
+ });
+}
+export function confirmLegs(s,date){
+ return changeTrip(s,date,t=>{
+  const info=allocationInfo(s,t);
+  if(info.conflict||!(info.distance>0))throw Error(info.conflict??'Confirme os hodômetros reais antes de conciliar.');
+  return {...t,routesComplete:true,...(t.allocation?{allocationReview:true}:{}),revision:(t.revision??0)+1};
+ });
+}
